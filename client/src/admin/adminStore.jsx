@@ -27,6 +27,10 @@ const load = (key, fallback) => {
 const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ } };
 
 export const ORDER_STATUSES = ['Pending', 'Confirmed', 'On the way', 'Delivered', 'Cancelled'];
+// Main Admin (Juanid): protected forever — nobody can delete or demote
+// this account. Only the Main Admin manages other Admin accounts.
+export const MAIN_ADMIN_EMAIL = 'myjaanjunaidtayyab756@gmail.com';
+export const isMainAdminEmail = (email) => String(email || '').trim().toLowerCase() === MAIN_ADMIN_EMAIL;
 export const DEFAULT_PAYMENT_METHOD = {
   accountTitle: '',
   bankName: '',
@@ -84,7 +88,7 @@ function seedDb() {
     if (!orders.some((x) => x.orderNumber === o.orderNumber)) orders.unshift(o);
   }
   const customers = [
-    { id: 'demo-admin', name: 'JAYVA Admin', email: 'admin@jayva.pk', phone: '', city: 'Lahore', role: 'admin', createdAt: new Date(Date.now() - 60 * day).toISOString() },
+    { id: 'demo-admin', name: 'JAYVA Main Admin', email: MAIN_ADMIN_EMAIL, phone: '', city: 'Lahore', role: 'admin', isMainAdmin: true, createdAt: new Date(Date.now() - 60 * day).toISOString() },
     ...orders.slice(0, 8).map((o, i) => ({
       id: `demo-customer-${i + 1}`,
       name: o.customer.name, email: o.customer.email || '', phone: o.customer.phone || '',
@@ -139,6 +143,12 @@ export function AdminProvider({ children }) {
     if (sellerShop?.slug && !shops.some((s) => s.slug === sellerShop.slug)) shops.push({ ...sellerShop });
     return {
       ...existing,
+      // Main Admin record: older saved DBs carry the demo alias email.
+      customers: (existing.customers?.length ? existing.customers : seeded.customers).map((c) => (
+        c.id === 'demo-admin' || isMainAdminEmail(c.email)
+          ? { ...c, name: c.name === 'JAYVA Admin' ? 'JAYVA Main Admin' : c.name, email: MAIN_ADMIN_EMAIL, role: 'admin', isMainAdmin: true }
+          : { ...c, isMainAdmin: false }
+      )),
       returns: existing.returns?.length ? existing.returns : seeded.returns,
       shops,
       paymentMethod: { ...DEFAULT_PAYMENT_METHOD, ...(existing.paymentMethod || {}), gatewayConnected: false, cardMode: 'test' },
@@ -192,7 +202,7 @@ export function AdminProvider({ children }) {
         // it (Admin role verified) so Admin is not asked to log in again.
         const { data: profile } = await supabase.from('profiles').select('role,name,email').eq('id', authSession.user.id).maybeSingle();
         if (alive && profile?.role === 'admin') {
-          setSession({ email: profile.email || email, name: profile.name || 'Admin', role: 'admin', mode: 'supabase', token: authSession.access_token });
+          setSession({ email: profile.email || email, name: profile.name || 'Admin', role: 'admin', isMainAdmin: isMainAdminEmail(profile.email || email), mode: 'supabase', token: authSession.access_token });
         }
       }
       if (alive) setAuthReady(true);
@@ -275,7 +285,7 @@ export function AdminProvider({ children }) {
         await supabase.auth.signOut();
         throw new Error('This account does not have admin access.');
       }
-      const next = { email: profile.email || cleanEmail, name: profile.name || 'Admin', role: 'admin', mode: 'supabase', token: data.session.access_token };
+      const next = { email: profile.email || cleanEmail, name: profile.name || 'Admin', role: 'admin', isMainAdmin: isMainAdminEmail(profile.email || cleanEmail), mode: 'supabase', token: data.session.access_token };
       setSession(next);
       return next;
     }
@@ -287,7 +297,7 @@ export function AdminProvider({ children }) {
         });
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || 'Invalid admin email or password.');
-        const next = { email: body.admin.email, name: body.admin.name, role: 'admin', mode: 'demo-api', token: body.token };
+        const next = { email: body.admin.email, name: body.admin.name, role: 'admin', isMainAdmin: Boolean(body.admin.isMainAdmin) || isMainAdminEmail(body.admin.email), mode: 'demo-api', token: body.token };
         setSession(next);
         return next;
       } catch (e) {
@@ -295,10 +305,11 @@ export function AdminProvider({ children }) {
         // API unreachable: fall through to local demo check below.
       }
     }
-    if (cleanEmail !== 'admin@jayva.pk' || password !== 'admin123') {
+    if (!['admin@jayva.pk', MAIN_ADMIN_EMAIL].includes(cleanEmail) || password !== 'admin123') {
       throw new Error('Invalid admin email or password.');
     }
-    const next = { email: cleanEmail, name: 'JAYVA Admin', role: 'admin', mode: 'demo', token: 'demo-admin-token' };
+    // The demo session IS the Main Admin session.
+    const next = { email: MAIN_ADMIN_EMAIL, name: 'JAYVA Main Admin', role: 'admin', isMainAdmin: true, mode: 'demo', token: 'demo-admin-token' };
     setSession(next);
     return next;
   }, []);
@@ -408,7 +419,47 @@ export function AdminProvider({ children }) {
     showToast('Order updated.');
   }, [sync, showToast]);
 
-  // EK hi Admin: customers/sellers ko admin banane ka koi feature nahi hai.
+  // Admin management: ONLY the Main Admin can make/remove Admins or delete
+  // accounts, and the Main Admin account itself can never be deleted or
+  // demoted — enforced here, in the API and in the database trigger.
+  const setCustomerRole = useCallback((customer, role) => {
+    if (!session?.isMainAdmin && !isMainAdminEmail(session?.email)) {
+      showToast('Only the Main Admin can manage Admin accounts.');
+      return false;
+    }
+    if (isMainAdminEmail(customer?.email)) {
+      showToast('The Main Admin account is protected and cannot be demoted.');
+      return false;
+    }
+    setDb((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) => (c.id === customer.id
+        ? { ...c, role: role === 'admin' ? 'admin' : (c.role === 'seller' ? 'seller' : 'customer') }
+        : c)),
+    }));
+    sync(`/api/admin/customers/${customer.id}`, 'PUT', { role });
+    showToast(role === 'admin' ? `${customer.name} is now an Admin.` : `Admin access removed from ${customer.name}.`);
+    return true;
+  }, [session, sync, showToast]);
+
+  const deleteCustomer = useCallback((customer) => {
+    if (!session?.isMainAdmin && !isMainAdminEmail(session?.email)) {
+      showToast('Only the Main Admin can delete accounts.');
+      return false;
+    }
+    if (isMainAdminEmail(customer?.email)) {
+      showToast('The Main Admin account is protected and cannot be deleted.');
+      return false;
+    }
+    setDb((prev) => ({
+      ...prev,
+      customers: prev.customers.filter((c) => c.id !== customer.id),
+    }));
+    sync(`/api/admin/customers/${customer.id}`, 'DELETE');
+    showToast(`${customer.name} account deleted.`);
+    return true;
+  }, [session, sync, showToast]);
+
 
   // Kis seller ko kitna payout dena hai — due date aur status ke saath.
   const payoutSellers = useMemo(() => {
@@ -709,6 +760,7 @@ export function AdminProvider({ children }) {
     login, demoLogin, logout,
     saveProduct, deleteProduct, saveCategory, deleteCategory,
     updateOrder, saveSettings, savePaymentMethod, setShopStatus, deleteShop, payoutSellers, markSellerPaid,
+    setCustomerRole, deleteCustomer,
     isDemoMode: !isSupabaseConfigured,
   };
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

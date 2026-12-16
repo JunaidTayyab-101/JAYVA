@@ -245,6 +245,23 @@ as $$
   );
 $$;
 
+-- Main Admin (Juanid): protected forever. Only the Main Admin can make or
+-- remove other Admins or delete accounts; nobody can delete or demote the
+-- Main Admin. Enforced by RLS policies + triggers below, not just the UI.
+create or replace function public.is_main_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+      and lower(email) = 'myjaanjunaidtayyab756@gmail.com'
+  );
+$$;
+
 -- Seller helpers (SECURITY DEFINER avoids RLS recursion).
 create or replace function public.my_shop_id()
 returns uuid
@@ -423,32 +440,59 @@ create trigger products_promo_minimum
   before insert or update of promo_percent on public.products
   for each row execute function public.enforce_promo_minimum();
 
--- EK hi Admin poore platform ka: koi customer/seller admin nahi ban sakta.
--- Pehla (aur akela) Admin sirf database owner SQL se banta hai, jaan boojh
--- kar flag set karke:  set local jayva.allow_admin_grant = 'on';
-create or replace function public.enforce_single_admin()
+-- Main Admin protection + admin management rules:
+--   * The Main Admin (myjaanjunaidtayyab756@gmail.com) can do everything and can
+--     NEVER be deleted, demoted or have their email changed — by anyone,
+--     including other Admins and including themselves.
+--   * Only the Main Admin can grant/remove the admin role or delete a
+--     profile. Other Admins manage the platform but cannot touch admin
+--     roles/accounts.
+--   * Bootstrap: the database owner sets the first Main Admin in SQL
+--     Editor with:  set local jayva.allow_admin_grant = 'on';
+--     (SQL Editor runs without auth.uid(), so the flag is required there;
+--     the Main Admin protection below applies even with the flag.)
+create or replace function public.enforce_main_admin_rules()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_main_email constant text := 'myjaanjunaidtayyab756@gmail.com';
+  v_bootstrap boolean := coalesce(current_setting('jayva.allow_admin_grant', true), '') = 'on';
 begin
-  if new.role = 'admin' and old.role <> 'admin'
-     and coalesce(current_setting('jayva.allow_admin_grant', true), '') <> 'on' then
-    raise exception 'SINGLE_ADMIN: JAYVA ka Admin sirf EK hai.';
+  if tg_op = 'DELETE' then
+    if lower(old.email) = v_main_email then
+      raise exception 'MAIN_ADMIN_PROTECTED: The Main Admin account cannot be deleted.';
+    end if;
+    if not v_bootstrap and not public.is_main_admin() then
+      raise exception 'MAIN_ADMIN_ONLY: Only the Main Admin can delete accounts.';
+    end if;
+    return old;
   end if;
-  if exists (select 1 from public.profiles where role = 'admin' and id <> new.id)
-     and new.role = 'admin' and old.role <> 'admin' then
-    raise exception 'SINGLE_ADMIN: JAYVA ka Admin sirf EK hai.';
+
+  -- UPDATE: the Main Admin row itself is untouchable for role/email.
+  if lower(old.email) = v_main_email
+     and (new.role <> 'admin' or lower(new.email) <> v_main_email) then
+    raise exception 'MAIN_ADMIN_PROTECTED: The Main Admin cannot be demoted.';
+  end if;
+
+  -- Role changes to/from admin: Main Admin only (or bootstrap SQL owner).
+  if new.role is distinct from old.role
+     and (new.role = 'admin' or old.role = 'admin')
+     and not v_bootstrap and not public.is_main_admin() then
+    raise exception 'MAIN_ADMIN_ONLY: Only the Main Admin can manage Admin accounts.';
   end if;
   return new;
 end;
 $$;
 
 drop trigger if exists profiles_single_admin on public.profiles;
-create trigger profiles_single_admin
-  before update of role on public.profiles
-  for each row execute function public.enforce_single_admin();
+drop function if exists public.enforce_single_admin();
+drop trigger if exists profiles_main_admin_rules on public.profiles;
+create trigger profiles_main_admin_rules
+  before update of role, email or delete on public.profiles
+  for each row execute function public.enforce_main_admin_rules();
 
 -- Payouts: a seller reads only their own shop's payouts; Admin manages them.
 drop policy if exists "payouts seller read" on public.payouts;
@@ -482,6 +526,10 @@ alter table public.orders add column if not exists payment_status text not null 
 drop policy if exists "orders own read" on public.orders;
 drop policy if exists "profiles admin update" on public.profiles;
 create policy "profiles admin update" on public.profiles for update using (public.is_admin()) with check (public.is_admin());
+-- Account deletion: Main Admin only (trigger also refuses deleting the
+-- Main Admin row itself, whoever asks).
+drop policy if exists "profiles main admin delete" on public.profiles;
+create policy "profiles main admin delete" on public.profiles for delete using (public.is_main_admin());
 
 create policy "orders own read" on public.orders for select using (
   user_id = auth.uid()

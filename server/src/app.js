@@ -110,8 +110,12 @@ const demoReturns = [];
     decidedAt: null, decidedBy: null, decisionNote: '', refundPaidAt: null,
   });
 }
+// Main Admin (Juanid): protected forever — nobody can delete or demote
+// this account. Only the Main Admin can make/remove/delete other Admins.
+const MAIN_ADMIN_EMAIL = 'myjaanjunaidtayyab756@gmail.com';
+const isMainAdminEmail = (email) => String(email || '').trim().toLowerCase() === MAIN_ADMIN_EMAIL;
 const demoCustomers = [
-  { id: 'demo-admin', name: 'JAYVA Admin', email: 'admin@jayva.pk', phone: '', city: 'Lahore', role: 'admin', createdAt: new Date(Date.now() - 60 * day).toISOString() },
+  { id: 'demo-admin', name: 'JAYVA Main Admin', email: MAIN_ADMIN_EMAIL, phone: '', city: 'Lahore', role: 'admin', isMainAdmin: true, createdAt: new Date(Date.now() - 60 * day).toISOString() },
   ...demoOrders.map((o, i) => ({
     id: `demo-customer-${i + 1}`,
     name: o.customer.name, email: o.customer.email, phone: o.customer.phone,
@@ -119,6 +123,7 @@ const demoCustomers = [
     createdAt: new Date(Date.now() - (30 - i * 3) * day).toISOString(),
   })),
 ];
+// Demo sign-in alias; the demo session IS the Main Admin session.
 const DEMO_ADMIN = { email: 'admin@jayva.pk', password: 'admin123', token: 'demo-admin-token' };
 
 // Demo seller state. Roles are strict: a seller token is bound to ONE shop and
@@ -384,7 +389,7 @@ async function fetchCustomers(req) {
   if (!isConfigured) {
     return demoCustomers.map((c) => {
       const mine = demoOrders.filter((o) => o.customer.email === c.email);
-      return { ...c, ordersCount: mine.length, totalSpent: mine.filter((o) => o.status !== 'Cancelled').reduce((n, o) => n + o.total, 0) };
+      return { ...c, isMainAdmin: isMainAdminEmail(c.email), ordersCount: mine.length, totalSpent: mine.filter((o) => o.status !== 'Cancelled').reduce((n, o) => n + o.total, 0) };
     });
   }
   const [{ data: profiles, error }, orders] = await Promise.all([
@@ -396,7 +401,7 @@ async function fetchCustomers(req) {
     const mine = orders.filter((o) => (o.customer.email || '').toLowerCase() === (p.email || '').toLowerCase());
     return {
       id: p.id, name: p.name || p.email.split('@')[0], email: p.email,
-      phone: p.phone || '', city: p.city || '', role: p.role, createdAt: p.created_at,
+      phone: p.phone || '', city: p.city || '', role: p.role, isMainAdmin: isMainAdminEmail(p.email), createdAt: p.created_at,
       ordersCount: mine.length,
       totalSpent: mine.filter((o) => o.status !== 'Cancelled').reduce((n, o) => n + o.total, 0),
     };
@@ -521,7 +526,7 @@ async function requireAdmin(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Admin sign-in required.' });
   if (!isConfigured) {
     if (token !== DEMO_ADMIN.token) return res.status(401).json({ error: 'Invalid admin session. Please sign in again.' });
-    req.admin = { id: 'demo-admin', email: DEMO_ADMIN.email, name: 'JAYVA Admin', role: 'admin' };
+    req.admin = { id: 'demo-admin', email: MAIN_ADMIN_EMAIL, name: 'JAYVA Main Admin', role: 'admin', isMainAdmin: true };
     return next();
   }
   const sb = clientFor(req);
@@ -530,7 +535,7 @@ async function requireAdmin(req, res, next) {
   const { data: profile } = await sb.from('profiles').select('role,name,email').eq('id', data.user.id).maybeSingle();
   if (profile?.role !== 'admin') return res.status(403).json({ error: 'This account does not have admin access.' });
   req.user = data.user;
-  req.admin = { id: data.user.id, email: profile.email || data.user.email, name: profile.name || 'Admin', role: 'admin' };
+  req.admin = { id: data.user.id, email: profile.email || data.user.email, name: profile.name || 'Admin', role: 'admin', isMainAdmin: isMainAdminEmail(profile.email || data.user.email) };
   return next();
 }
 
@@ -969,10 +974,10 @@ app.post('/api/admin/login', wrap(async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!isConfigured) {
-    if (email !== DEMO_ADMIN.email || password !== DEMO_ADMIN.password) {
+    if (![DEMO_ADMIN.email, MAIN_ADMIN_EMAIL].includes(email) || password !== DEMO_ADMIN.password) {
       return res.status(401).json({ error: 'Invalid admin email or password.' });
     }
-    return res.json({ token: DEMO_ADMIN.token, admin: { id: 'demo-admin', email, name: 'JAYVA Admin', role: 'admin' }, mode: 'demo' });
+    return res.json({ token: DEMO_ADMIN.token, admin: { id: 'demo-admin', email: MAIN_ADMIN_EMAIL, name: 'JAYVA Main Admin', role: 'admin', isMainAdmin: true }, mode: 'demo' });
   }
   const sb = clientFor(req);
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
@@ -982,7 +987,7 @@ app.post('/api/admin/login', wrap(async (req, res) => {
   if (profile?.role !== 'admin') return res.status(403).json({ error: 'This account does not have admin access.' });
   res.json({
     token: data.session.access_token,
-    admin: { id: data.user.id, email: profile.email || email, name: profile.name || 'Admin', role: 'admin' },
+    admin: { id: data.user.id, email: profile.email || email, name: profile.name || 'Admin', role: 'admin', isMainAdmin: isMainAdminEmail(profile.email || email) },
     mode: 'supabase',
   });
 }));
@@ -1308,13 +1313,95 @@ app.get('/api/admin/customers', requireAdmin, wrap(async (req, res) => {
   res.json({ customers: await fetchCustomers(req) });
 }));
 
-// ONE Admin for the whole platform (Juanid): there is no feature to make
-// another admin — customers and sellers can never become admin.
-app.put('/api/admin/customers/:id', requireAdmin, wrap(async (req, res) => {
-  return res.status(403).json({
-    error: 'JAYVA has only ONE Admin. Customers and sellers cannot be made Admin.',
-    code: 'SINGLE_ADMIN',
+// Admin management (Juanid's rule): the Main Admin
+// (myjaanjunaidtayyab756@gmail.com) can do everything and can NEVER be
+// deleted or demoted by anyone. Only the Main Admin can make another
+// account Admin, remove Admin access, or delete an account. Other Admins
+// manage the platform but cannot touch admin roles/accounts.
+function requireMainAdmin(req, res) {
+  if (req.admin?.isMainAdmin) return true;
+  res.status(403).json({
+    error: 'Only the Main Admin can manage Admin accounts.',
+    code: 'MAIN_ADMIN_ONLY',
   });
+  return false;
+}
+const MAIN_ADMIN_PROTECTED = {
+  error: 'The Main Admin account is protected and cannot be deleted or demoted.',
+  code: 'MAIN_ADMIN_PROTECTED',
+};
+
+app.put('/api/admin/customers/:id', requireAdmin, wrap(async (req, res) => {
+  if (!requireMainAdmin(req, res)) return undefined;
+  const wanted = String(req.body?.role || '').trim().toLowerCase();
+  if (!['admin', 'customer'].includes(wanted)) {
+    return res.status(400).json({ error: 'Role must be "admin" or "customer".' });
+  }
+  if (!isConfigured) {
+    const target = demoCustomers.find((c) => c.id === req.params.id);
+    if (!target) return res.status(404).json({ error: 'Account not found.' });
+    if (isMainAdminEmail(target.email)) return res.status(403).json(MAIN_ADMIN_PROTECTED);
+    // Demoting a seller-Admin returns them to seller; others to customer.
+    target.role = wanted === 'admin' ? 'admin'
+      : (sellerAccountFor((target.email || '').toLowerCase()) ? 'seller' : 'customer');
+    return res.json({ customer: { ...target, isMainAdmin: false } });
+  }
+  const sb = clientFor(req);
+  const { data: target, error: findError } = await sb.from('profiles')
+    .select('id,email,name,role,is_seller').eq('id', req.params.id).maybeSingle();
+  if (findError) return res.status(400).json({ error: findError.message });
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+  if (isMainAdminEmail(target.email)) return res.status(403).json(MAIN_ADMIN_PROTECTED);
+  const role = wanted === 'admin' ? 'admin' : (target.is_seller ? 'seller' : 'customer');
+  const { data, error } = await sb.from('profiles').update({ role })
+    .eq('id', target.id).select('id,email,name,role').single();
+  if (error) return res.status(400).json({ error: error.message });
+  return res.json({ customer: { ...data, isMainAdmin: false } });
+}));
+
+app.delete('/api/admin/customers/:id', requireAdmin, wrap(async (req, res) => {
+  if (!requireMainAdmin(req, res)) return undefined;
+  if (!isConfigured) {
+    const idx = demoCustomers.findIndex((c) => c.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: 'Account not found.' });
+    const target = demoCustomers[idx];
+    if (isMainAdminEmail(target.email)) return res.status(403).json(MAIN_ADMIN_PROTECTED);
+    const email = (target.email || '').toLowerCase();
+    demoCustomers.splice(idx, 1);
+    // Kill every session/account side for this email.
+    for (let i = demoBuyerAccounts.length - 1; i >= 0; i -= 1) {
+      if (demoBuyerAccounts[i].email === email) demoBuyerAccounts.splice(i, 1);
+    }
+    for (const [t, e] of demoBuyerTokens) if (e === email) demoBuyerTokens.delete(t);
+    for (const [t, e] of demoLinkedTokens) if (e === email) demoLinkedTokens.delete(t);
+    const seller = sellerAccountFor(email);
+    if (seller) {
+      seller.deleted = true;
+      seller.deletedAt = new Date().toISOString();
+      const shopIdx = demoShops.findIndex((shop) => shop.slug === seller.shopSlug);
+      if (shopIdx >= 0) {
+        const [removed] = demoShops.splice(shopIdx, 1);
+        for (let i = demoProducts.length - 1; i >= 0; i -= 1) {
+          if (demoProducts[i].shopSlug === removed.slug) demoProducts.splice(i, 1);
+        }
+      }
+      for (const [t, slug] of demoSellerTokens) if (slug === seller.shopSlug) demoSellerTokens.delete(t);
+    }
+    return res.json({ ok: true, deletedAccount: email });
+  }
+  const sb = clientFor(req);
+  const { data: target, error: findError } = await sb.from('profiles')
+    .select('id,email,role').eq('id', req.params.id).maybeSingle();
+  if (findError) return res.status(400).json({ error: findError.message });
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+  if (isMainAdminEmail(target.email)) return res.status(403).json(MAIN_ADMIN_PROTECTED);
+  // No service_role key is ever used, so the auth identity itself cannot be
+  // removed from here; deleting the profile removes all platform access
+  // (buyer/seller/admin gates all require a profile), and the DB trigger
+  // refuses this delete for the Main Admin no matter who asks.
+  const { error } = await sb.from('profiles').delete().eq('id', target.id);
+  if (error) return res.status(400).json({ error: error.message });
+  return res.json({ ok: true, deletedAccount: target.email });
 }));
 
 function cleanPaymentMethod(body = {}) {

@@ -6,7 +6,7 @@ import {
   Package, Pencil, Percent, Plus, RotateCcw, Search, Settings as SettingsIcon, ShieldCheck,
   ShoppingBag, Store, Timer, Trash2, TrendingUp, Truck, Users, X,
 } from 'lucide-react';
-import { AdminProvider, ORDER_STATUSES, useAdmin } from '../admin/adminStore.jsx';
+import { AdminProvider, ORDER_STATUSES, isMainAdminEmail, useAdmin } from '../admin/adminStore.jsx';
 import { Logo } from '../components/Layout.jsx';
 import { formatPKR } from '../lib/api.js';
 import { payoutScheduleLabel } from '../lib/promo.js';
@@ -146,7 +146,7 @@ function AdminLoginInner() {
             <ShieldCheck className="h-3.5 w-3.5" /> Platform Admin
           </p>
           <h1 className="mt-5 font-display text-5xl font-semibold leading-tight">Run the whole marketplace from one place.</h1>
-          <p className="mt-4 text-ivory/70">Products, orders, sellers, payouts and settings — full control, one Admin only.</p>
+          <p className="mt-4 text-ivory/70">Products, orders, sellers, payouts and settings — full control for the Main Admin.</p>
           <ul className="mt-8 space-y-3 text-sm text-ivory/80">
             <li className="flex items-center gap-3"><CreditCard className="h-5 w-5 shrink-0 text-brass" /> Online Payment — card checkout, percent deducted on sale</li>
             <li className="flex items-center gap-3"><Store className="h-5 w-5 shrink-0 text-brass" /> Approve, suspend or delete seller shops</li>
@@ -161,7 +161,7 @@ function AdminLoginInner() {
           <div className="flex justify-start lg:hidden"><Logo big /></div>
           <div className="mt-8 rounded-[2rem] bg-white p-6 shadow-card sm:p-8 lg:mt-0">
             <h2 className="text-left font-display text-3xl font-semibold text-emerald">Admin Sign In</h2>
-            <p className="mt-2 text-left text-sm text-charcoal/65">Sign in with the platform Admin account. There is only one Admin.</p>
+            <p className="mt-2 text-left text-sm text-charcoal/65">Sign in with an Admin account. The Main Admin manages all Admin access.</p>
             <form className="mt-6 space-y-4" onSubmit={(e) => { e.preventDefault(); submit(() => login(email, password)); }}>
               <div className="text-left">
                 <label className="label" htmlFor="admin-email">Admin email</label>
@@ -1136,8 +1136,9 @@ export function AdminReturnsPage() {
 /* ================= Customers ================= */
 
 export function AdminCustomersPage() {
-  const { stats, session } = useAdmin();
+  const { stats, session, setCustomerRole, deleteCustomer } = useAdmin();
   const [q, setQ] = useState('');
+  const iAmMainAdmin = Boolean(session?.isMainAdmin) || isMainAdminEmail(session?.email);
   const list = (stats.customers || []).filter((c) => !q
     || `${c.name} ${c.email} ${c.city || ''}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -1145,7 +1146,7 @@ export function AdminCustomersPage() {
     <div className="space-y-6">
       <PageHead
         title="Customers"
-        sub={`${stats.totalCustomers} customers · JAYVA has only ONE Admin — customers and sellers cannot become Admin`}
+        sub={`${stats.totalCustomers} customers · Only the Main Admin can make or remove Admins`}
       />
       <div className="relative min-w-56 max-w-sm">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
@@ -1182,13 +1183,35 @@ export function AdminCustomersPage() {
                   <td className="px-4 py-3.5 font-semibold text-emerald">{formatPKR(c.totalSpent)}</td>
                   <td className="px-4 py-3.5">
                     <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${c.role === 'admin' ? 'bg-emerald text-ivory' : 'bg-sage text-emerald'}`}>
-                      {c.role === 'admin' ? 'Admin' : 'Customer'}
+                      {isMainAdminEmail(c.email) ? 'Main Admin' : c.role === 'admin' ? 'Admin' : c.role === 'seller' ? 'Seller' : 'Customer'}
                     </span>
                   </td>
-                  <td className="px-6 py-3.5 text-charcoal/55">
-                    {c.role === 'admin'
-                      ? <span className="inline-flex items-center gap-1.5 font-semibold text-emerald"><ShieldCheck className="h-4 w-4 text-brass" /> Platform Admin (only one)</span>
-                      : <span>Buyer{c.email && session?.email === c.email ? ' (you)' : ''}</span>}
+                  <td className="px-6 py-3.5">
+                    {isMainAdminEmail(c.email) ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald">
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-brass" /> Protected — cannot be deleted
+                      </span>
+                    ) : iAmMainAdmin ? (
+                      <span className="flex flex-wrap gap-2">
+                        {c.role === 'admin' ? (
+                          <button type="button" onClick={() => { if (window.confirm(`Remove Admin access from ${c.name}?`)) setCustomerRole(c, 'customer'); }}
+                            className="rounded-full bg-sage px-3 py-1.5 text-xs font-bold text-emerald transition hover:bg-sage/70">
+                            Remove Admin
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => { if (window.confirm(`Make ${c.name} an Admin?`)) setCustomerRole(c, 'admin'); }}
+                            className="rounded-full bg-emerald px-3 py-1.5 text-xs font-bold text-ivory transition hover:bg-emerald/85">
+                            Make Admin
+                          </button>
+                        )}
+                        <button type="button" onClick={() => { if (window.confirm(`Delete ${c.name}'s account permanently?`)) deleteCustomer(c); }}
+                          className="inline-flex items-center gap-1 rounded-full bg-terracotta/10 px-3 py-1.5 text-xs font-bold text-terracotta transition hover:bg-terracotta/20">
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="text-charcoal/55">{c.role === 'admin' ? 'Admin' : 'Buyer'}{c.email && session?.email === c.email ? ' (you)' : ''}</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -1199,7 +1222,7 @@ export function AdminCustomersPage() {
       </section>
       <p className="flex items-start gap-2.5 rounded-3xl bg-sage/70 px-6 py-4 text-left text-sm font-medium text-emerald">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
-        Single-Admin rule: there is no promote button anywhere. Buyer and seller accounts stay separate, and only the platform Admin controls shops, payouts and settings.
+        Main Admin rule: the Main Admin can make or remove Admins and delete accounts. Nobody can delete or demote the Main Admin.
       </p>
     </div>
   );
