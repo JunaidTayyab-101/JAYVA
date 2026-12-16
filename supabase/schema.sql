@@ -80,9 +80,6 @@ alter table public.shops add column if not exists custom_category text;
 alter table public.shops drop constraint if exists shops_status_check;
 alter table public.shops add constraint shops_status_check
   check (status in ('pending', 'approved', 'suspended', 'deleted'));
-alter table public.payouts drop constraint if exists payouts_status_check;
-alter table public.payouts add constraint payouts_status_check
-  check (status in ('Pending', 'Paid', 'Forfeited'));
 alter table public.shops drop constraint if exists shops_owner_id_key;
 create unique index if not exists shops_one_active_per_owner
   on public.shops (owner_id)
@@ -536,7 +533,7 @@ create policy "orders own read" on public.orders for select using (
   or public.is_admin()
   or exists (
     select 1 from public.order_items oi
-    where oi.order_id = id and oi.shop_id = public.my_shop_id()
+    where oi.order_id = orders.id and oi.shop_id = public.my_shop_id()
   )
 );
 drop policy if exists "orders admin update" on public.orders;
