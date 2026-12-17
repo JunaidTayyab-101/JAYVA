@@ -1,6 +1,6 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Heart, ShoppingBag, Star, Store } from 'lucide-react';
-import { useStore } from '../context/StoreContext.jsx';
+import { useStore, sizesFor } from '../context/StoreContext.jsx';
 import { salePct, formatPKR } from '../lib/api.js';
 import { promoOf, DEFAULT_MIN_PROMO } from '../lib/promo.js';
 
@@ -19,6 +19,8 @@ export function Stars({ rating }) {
  * - rating + price rows fixed height, Add button pushed to one baseline via mt-auto.
  */
 export default function ProductCard({ product }) {
+  const navigate = useNavigate();
+  const needsSize = sizesFor(product).length > 0;
   const { addToCart, wishlist, toggleWishlist, stockOf, settings } = useStore();
   const stock = stockOf(product);
   const soldOut = stock <= 0;
@@ -64,8 +66,6 @@ export default function ProductCard({ product }) {
           </h3>
         </Link>
         <div className="mt-1.5 flex h-5 min-w-0 items-center gap-1.5 text-charcoal/55 sm:gap-2">
-          <Stars rating={product.rating} />
-          <span className="text-xs">({product.reviews.toLocaleString()})</span>
           <span className={`ml-auto min-w-0 truncate text-right text-[11px] font-medium sm:text-xs ${soldOut ? 'text-terracotta' : stock <= 5 ? 'text-terracotta' : 'text-emerald'}`}>
             {soldOut ? 'Out of stock' : stock === Infinity ? 'In stock' : stock <= 5 ? `Only ${stock} left` : 'In stock'}
           </span>
@@ -86,11 +86,11 @@ export default function ProductCard({ product }) {
         </div>
         <div className="mt-auto pt-4">
           <button
-            onClick={() => addToCart(product, 1)}
+            onClick={() => needsSize ? navigate('/product/' + product.slug) : addToCart(product, 1)}
             disabled={soldOut}
             className="flex w-full items-center justify-center gap-1.5 rounded-full bg-emerald px-2 py-2.5 text-xs sm:gap-2 sm:text-sm font-semibold text-ivory transition hover:bg-emerald-soft disabled:cursor-not-allowed disabled:bg-charcoal/25"
           >
-            <ShoppingBag className="h-4 w-4 shrink-0" /> <span className="truncate">{soldOut ? 'Sold Out' : 'Add to Cart'}</span>
+            <ShoppingBag className="h-4 w-4 shrink-0" /> <span className="truncate">{soldOut ? 'Sold Out' : needsSize ? 'Choose size' : 'Add to Cart'}</span>
           </button>
         </div>
       </div>
