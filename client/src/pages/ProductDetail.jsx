@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { BadgeCheck, ChevronRight, Heart, Store, Minus, Plus, RotateCcw, ShieldCheck, ShoppingBag, Truck, Zap } from 'lucide-react';
-import { useStore } from '../context/StoreContext.jsx';
-import { ProductGrid, SectionHeading, Stars } from '../components/ProductCard.jsx';
+import { useStore, sizesFor, unitsInCart } from '../context/StoreContext.jsx';
+import { ProductGrid, SectionHeading } from '../components/ProductCard.jsx';
 import { salePct, formatPKR } from '../lib/api.js';
 import { rankCompare } from '../lib/promo.js';
 
@@ -12,11 +12,30 @@ export default function ProductDetail() {
   const { bySlug, products, categories, addToCart, cart, stockOf, wishlist, toggleWishlist, markViewed, showToast } = useStore();
   const product = bySlug[slug];
   const [imgIdx, setImgIdx] = useState(0);
+  const [size, setSize] = useState('');
+  useEffect(() => {
+    if (!product) return;
+    const oldTitle = document.title;
+    const current = document.querySelector('meta[name="description"]');
+    const meta = current || document.createElement('meta');
+    const previous = meta.content;
+    meta.name = 'description';
+    document.title = product.name + ' | ' + formatPKR(product.price) + ' | JAYVA';
+    meta.content = ('Shop ' + product.name + ' in Pakistan for ' + formatPKR(product.price) +
+      '. Cash on delivery. ' + (product.description || '')).slice(0, 160);
+    if (!current) document.head.appendChild(meta);
+    return () => {
+      document.title = oldTitle;
+      if (current) meta.content = previous;
+      else meta.remove();
+    };
+  }, [product]);
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
     setImgIdx(0);
     setQty(1);
+    setSize('');
     if (product) markViewed(product.slug);
     window.scrollTo({ top: 0 });
   }, [slug]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -37,12 +56,15 @@ export default function ProductDetail() {
   }
 
   const stock = stockOf(product);
-  const inCart = cart[product.slug] || 0;
+  const inCart = unitsInCart(cart, product.slug);
   const maxQty = Math.max(0, stock - inCart);
   const soldOut = stock <= 0;
   const pct = salePct(product);
   const category = categories.find((c) => c.slug === product.category);
-  const gallery = product.gallery?.length ? product.gallery : [product.image];
+  const sizes = sizesFor(product);
+  const needsSize = sizes.length > 0 && !sizes.includes(size);
+  const gallery = [product.image, ...(product.gallery || [])].filter(Boolean)
+    .filter((url, i, all) => all.findIndex(other => other.split('?')[0] === url.split('?')[0]) === i);
   const wished = wishlist.includes(product.slug);
 
   const changeQty = (next) => {
@@ -52,7 +74,7 @@ export default function ProductDetail() {
 
   const buyNow = () => {
     if (soldOut) return;
-    if (maxQty > 0) addToCart(product, Math.min(qty, maxQty));
+    if (needsSize || maxQty <= 0 || !addToCart(product, Math.min(qty, maxQty), size)) return;
     navigate('/checkout');
   };
 
@@ -74,21 +96,19 @@ export default function ProductDetail() {
             {pct > 0 && !soldOut && <span className="absolute left-4 top-4 rounded-full bg-terracotta px-3 py-1.5 text-sm font-bold text-white">-{pct}% OFF</span>}
             {soldOut && <span className="absolute left-4 top-4 rounded-full bg-charcoal px-3 py-1.5 text-sm font-bold text-white">Sold out</span>}
           </div>
-          <div className="mt-4 flex gap-3">
+          {gallery.length > 1 && <div className="mt-4 flex gap-3">
             {gallery.map((src, i) => (
               <button key={i} onClick={() => setImgIdx(i)} aria-label={`View image ${i + 1}`} className={`overflow-hidden rounded-2xl border-2 transition ${i === imgIdx ? 'border-emerald' : 'border-transparent opacity-70 hover:opacity-100'}`}>
                 <img src={src} alt="" className="h-20 w-24 object-cover" loading="lazy" />
               </button>
             ))}
-          </div>
+          </div>}
         </div>
 
         <div className="text-left">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-brass">{product.brand}{category ? ` · ${category.name}` : ''}</p>
           <h1 className="mt-2 font-display text-4xl font-semibold leading-tight text-emerald">{product.name}</h1>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-charcoal/60">
-            <Stars rating={product.rating} />
-            <span>{product.reviews.toLocaleString()} reviews</span>
             <span className={`font-semibold ${soldOut ? 'text-terracotta' : 'text-emerald'}`}>
               {soldOut ? 'Out of stock' : stock === Infinity ? 'In stock' : stock <= 5 ? `Hurry — only ${stock} left` : `${stock} in stock`}
             </span>
@@ -115,6 +135,14 @@ export default function ProductDetail() {
             </Link>
           )}
 
+          {sizes.length > 0 && <fieldset className="mt-6">
+            <legend className="font-semibold">Choose a size (required)</legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {sizes.map(option => <button key={option} type="button" aria-pressed={size === option}
+                onClick={() => setSize(option)} className={size === option ? 'btn-primary' : 'btn-ghost'}>{option}</button>)}
+            </div>
+            <p className="mt-2 text-xs">Size availability is subject to seller confirmation.</p>
+          </fieldset>}
           <div className="mt-7 flex flex-wrap items-center gap-4">
             <div className="flex items-center rounded-full border border-emerald/25 bg-white">
               <button onClick={() => changeQty(qty - 1)} disabled={soldOut || qty <= 1} className="grid h-12 w-12 place-items-center rounded-l-full text-emerald transition hover:bg-sage disabled:opacity-40" aria-label="Decrease quantity"><Minus className="h-4 w-4" /></button>
@@ -128,16 +156,16 @@ export default function ProductDetail() {
           {inCart > 0 && <p className="mt-3 text-sm font-medium text-emerald">{inCart} already in your cart{maxQty > 0 ? ` — you can add ${maxQty} more.` : ' — maximum stock reached.'}</p>}
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-            <button onClick={() => addToCart(product, Math.min(qty, Math.max(maxQty, 0)))} disabled={soldOut || maxQty <= 0} className="btn-primary flex-1 !py-3.5">
+            <button onClick={() => addToCart(product, Math.min(qty, Math.max(maxQty, 0)), size)} disabled={needsSize || soldOut || maxQty <= 0} className="btn-primary flex-1 !py-3.5">
               <ShoppingBag className="h-5 w-5" /> {soldOut ? 'Sold Out' : 'Add to Cart'}
             </button>
-            <button onClick={buyNow} disabled={soldOut} className="btn-brass flex-1 !py-3.5">
+            <button onClick={buyNow} disabled={needsSize || soldOut || maxQty <= 0} className="btn-brass flex-1 !py-3.5">
               <Zap className="h-5 w-5" /> Buy Now
             </button>
           </div>
 
           <div className="mt-8 grid gap-3 rounded-3xl bg-white p-5 shadow-card sm:grid-cols-3">
-            {[[Truck, '2–4 day delivery'], [ShieldCheck, 'Online Payment'], [RotateCcw, '7-day returns']].map(([Icon, text]) => (
+            {[[Truck, '2–4 working days'], [ShieldCheck, 'Cash on delivery'], [RotateCcw, '7-day returns']].map(([Icon, text]) => (
               <div key={text} className="flex items-center gap-2.5 text-sm font-medium text-charcoal/75">
                 <Icon className="h-5 w-5 shrink-0 text-emerald" /> {text}
               </div>
@@ -147,7 +175,7 @@ export default function ProductDetail() {
           <div className="mt-8">
             <h2 className="flex items-center gap-2 font-display text-2xl font-semibold text-emerald"><BadgeCheck className="h-5 w-5 text-brass" /> Specifications</h2>
             <dl className="mt-4 overflow-hidden rounded-3xl bg-white shadow-card">
-              {Object.entries(product.specs || {}).map(([k, v], i) => (
+              {Object.entries({ ...product.specs, Delivery: '2–4 working days', Returns: '7 days from delivery for damaged or incorrect items' }).map(([k, v], i) => (
                 <div key={k} className={`grid grid-cols-[140px_1fr] gap-4 px-5 py-3.5 text-sm ${i % 2 ? 'bg-ivory/70' : ''}`}>
                   <dt className="font-semibold text-charcoal/60">{k}</dt>
                   <dd className="text-charcoal/85">{v}</dd>
