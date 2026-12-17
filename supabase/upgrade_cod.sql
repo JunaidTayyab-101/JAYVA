@@ -2,6 +2,31 @@
 -- Existing orders and historical payment statuses are preserved.
 -- On a fresh database use schema.sql instead.
 begin;
+-- Default missing signup metadata to a buyer, matching new installations.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- Buyer and seller accounts are separate records on one identity: signup
+  -- sets the first side (seller registration role=seller; buyer
+  -- registration role=customer); the other side is added later with the
+  -- same email via the is_buyer / is_seller flags, never by converting.
+  insert into public.profiles (id, email, name, role, is_buyer, is_seller)
+  values (
+    new.id, new.email,
+    coalesce(new.raw_user_meta_data ->> 'name', split_part(new.email, '@', 1)),
+    case when new.raw_user_meta_data ->> 'role' = 'seller' then 'seller' else 'customer' end,
+    coalesce(new.raw_user_meta_data ->> 'role', 'customer') <> 'seller',
+    coalesce(new.raw_user_meta_data ->> 'role', 'customer') = 'seller'
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
 drop policy if exists "orders own read" on public.orders;
 -- Check seller membership without recursively evaluating the orders policy.
 create or replace function public.has_shop_item(p_order uuid)
