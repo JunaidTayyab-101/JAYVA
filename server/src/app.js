@@ -1271,11 +1271,23 @@ app.put('/api/admin/orders/:orderNumber', requireAdmin, wrap(async (req, res) =>
     const { error } = await sb.rpc('cancel_order', { p_order_number: req.params.orderNumber });
     if (error) return res.status(400).json({ error: error.message });
   }
+  const collected = req.body?.paymentStatus === 'Paid';
+  if (collected && status !== 'Delivered') {
+    return res.status(400).json({ error: 'Collection requires delivery confirmation.' });
+  }
   const patch = { estimated_delivery_days: estimatedDeliveryDays, customer_message: customerMessage };
   if (status && status !== 'Cancelled') patch.status = status;
-  if (status === 'Delivered') patch.delivered_at = new Date().toISOString();
-  const { data, error } = await sb.from('orders').update(patch)
-    .eq('order_number', req.params.orderNumber).select('*, order_items(*)').single();
+  if (status === 'Delivered') {
+    const { data: current, error: lookupError } = await sb.from('orders')
+      .select('delivered_at').eq('order_number', req.params.orderNumber).single();
+    if (lookupError) return res.status(400).json({ error: lookupError.message });
+    patch.delivered_at = current.delivered_at || new Date().toISOString();
+  }
+  if (collected) patch.payment_status = 'Paid';
+  let query = sb.from('orders').update(patch).eq('order_number', req.params.orderNumber);
+  if (status && status !== 'Cancelled') query = query.neq('status', 'Cancelled');
+  if (collected) query = query.eq('payment', 'Cash on delivery').eq('payment_status', 'Pending');
+  const { data, error } = await query.select('*, order_items(*)').single();
   if (error) return res.status(400).json({ error: error.message });
   res.json({ order: normalizeOrder(data) });
 }));
