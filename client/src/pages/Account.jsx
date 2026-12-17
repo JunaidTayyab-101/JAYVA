@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, NavLink, Outlet, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Heart, LayoutDashboard, LogOut, MapPin, Package, RotateCcw, ShoppingBag, Store, Truck, UserRound, XCircle } from 'lucide-react';
 import { useStore } from '../context/StoreContext.jsx';
 import ProductCard, { SectionHeading } from '../components/ProductCard.jsx';
@@ -203,9 +203,16 @@ export function ForgotPasswordPage() {
 export function AccountLayout() {
   const { user, authReady, setUser, showToast } = useStore();
   const navigate = useNavigate();
+  const guestWishlist = useMatch('/account/wishlist');
   // Wait for the saved session to restore before deciding — a signed-in
   // buyer refreshing the page must not be sent back to login.
   if (!authReady) return <div className="mx-auto max-w-md px-4 py-20 text-center text-sm font-medium text-charcoal/60">Restoring your session…</div>;
+  if (!user && guestWishlist) return (
+    <main className="mx-auto max-w-7xl px-4 py-10">
+      <p className="mb-4 text-sm">Guest wishlist · Saved in this browser. Signing in opens your account wishlist.</p>
+      <Outlet />
+    </main>
+  );
   if (!user) return <Navigate to="/login" replace />;
   const links = [
     ['/account', LayoutDashboard, 'Dashboard', true],
@@ -395,7 +402,7 @@ function CancelOrderForm({ order, onDone }) {
       <select id={`cancel-${order.orderNumber}`} className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
         {CANCEL_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
       </select>
-      <p className="mt-2 text-xs text-charcoal/60">Only a New order can be cancelled. Stock is restored on cancellation, and your online payment is refunded to your original payment method.</p>
+      <p className="mt-2 text-xs text-charcoal/60">Only a New order can be cancelled. Cancelled cash on delivery orders require no payment.</p>
       {error && <p className="mt-2 text-sm font-medium text-terracotta" role="alert">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button disabled={busy} className="rounded-full bg-terracotta px-5 py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-50">
@@ -478,7 +485,7 @@ function OrderItemsList({ order, showShop = true }) {
   return (
     <div className="space-y-2.5">
       {order.items.map((i) => (
-        <div key={`${i.slug}-${i.shopSlug || ''}`} className="flex items-center gap-3">
+        <div key={`${i.slug}-${i.size || ''}-${i.shopSlug || ''}`} className="flex items-center gap-3">
           <img src={i.image} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{i.name}</p>
@@ -503,7 +510,7 @@ function OrderCard({ order }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link to={`/account/orders/${order.orderNumber}`} className="font-bold text-emerald hover:underline">{order.orderNumber}</Link>
-          <p className="text-sm text-charcoal/55">{formatDate(order.date)} · {order.payment} · {order.paymentStatus || 'Paid (test)'}</p>
+          <p className="text-sm text-charcoal/55">{formatDate(order.date)} · {order.payment} · {order.paymentStatus || 'Pending'}</p>
         </div>
         <span className={orderStatusBadge(order.status)}>{STATUS_LABEL[order.status] || order.status}</span>
         <strong className="text-emerald">{formatPKR(order.total)}</strong>
@@ -595,7 +602,7 @@ export function OrderDetailsPage() {
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-brass">Order Details</p>
             <h1 className="mt-1 font-display text-3xl font-semibold text-emerald">{order.orderNumber}</h1>
-            <p className="mt-1 text-sm text-charcoal/55">Placed {formatDate(order.date)} · {order.payment} · {order.paymentStatus || 'Paid (test)'} · {order.paymentStatus || 'Paid (test)'}</p>
+            <p className="mt-1 text-sm text-charcoal/55">Placed {formatDate(order.date)} · {order.payment} · {order.paymentStatus || 'Pending'}</p>
           </div>
           <span className={orderStatusBadge(order.status)}>{STATUS_LABEL[order.status] || order.status}</span>
         </div>
@@ -607,7 +614,7 @@ export function OrderDetailsPage() {
           <div className="flex justify-between"><dt className="text-charcoal/60">Subtotal</dt><dd className="font-semibold">{formatPKR(order.subtotal)}</dd></div>
           <div className="flex justify-between"><dt className="text-charcoal/60">Delivery</dt><dd className="font-semibold">{order.delivery === 0 ? 'FREE' : formatPKR(order.delivery)}</dd></div>
           <div className="flex justify-between border-t border-charcoal/10 pt-2 text-base">
-            <dt className="font-semibold text-emerald">Total (Paid online)</dt><dd className="font-bold text-emerald">{formatPKR(order.total)}</dd>
+            <dt className="font-semibold text-emerald">Order total</dt><dd className="font-bold text-emerald">{formatPKR(order.total)}</dd>
           </div>
         </dl>
         <p className="mt-5 flex items-start gap-2.5 rounded-2xl bg-ivory p-4 text-sm leading-relaxed text-charcoal/70">
