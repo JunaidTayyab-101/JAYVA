@@ -127,8 +127,8 @@ create table if not exists public.orders (
   total int not null,
   estimated_delivery_days int,
   customer_message text,
-  payment text not null default 'Card payment (Test mode)',
-  payment_status text not null default 'Paid' check (payment_status in ('Paid','Pending','Refunded')),
+  payment text not null default 'Cash on delivery',
+  payment_status text not null default 'Pending' check (payment_status in ('Paid','Pending','Refunded')),
   stock_restored boolean not null default false,
   created_at timestamptz not null default now()
 );
@@ -311,7 +311,7 @@ begin
     coalesce(new.raw_user_meta_data ->> 'name', split_part(new.email, '@', 1)),
     case when new.raw_user_meta_data ->> 'role' = 'seller' then 'seller' else 'customer' end,
     coalesce(new.raw_user_meta_data ->> 'role', 'customer') <> 'seller',
-    new.raw_user_meta_data ->> 'role' = 'seller'
+    coalesce(new.raw_user_meta_data ->> 'role', 'customer') = 'seller'
   )
   on conflict (id) do nothing;
   return new;
@@ -517,7 +517,7 @@ drop policy if exists "profiles own update" on public.profiles;
 create policy "profiles own update" on public.profiles for update using (id = auth.uid())
   with check (id = auth.uid() and role = public.current_role());
 
-alter table public.orders add column if not exists payment_status text not null default 'Paid';
+alter table public.orders add column if not exists payment_status text not null default 'Pending';
 
 -- Orders: NO direct INSERT policy — orders are created only by place_order() below.
 drop policy if exists "orders own read" on public.orders;
@@ -528,13 +528,18 @@ create policy "profiles admin update" on public.profiles for update using (publi
 drop policy if exists "profiles main admin delete" on public.profiles;
 create policy "profiles main admin delete" on public.profiles for delete using (public.is_main_admin());
 
+-- Check seller membership without recursively evaluating the orders policy.
+create or replace function public.has_shop_item(p_order uuid)
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select exists (select 1 from public.order_items
+    where order_id = p_order and shop_id = public.my_shop_id());
+$$;
+
 create policy "orders own read" on public.orders for select using (
   user_id = auth.uid()
   or public.is_admin()
-  or exists (
-    select 1 from public.order_items oi
-    where oi.order_id = orders.id and oi.shop_id = public.my_shop_id()
-  )
+  or public.has_shop_item(orders.id)
 );
 drop policy if exists "orders admin update" on public.orders;
 create policy "orders admin update" on public.orders for update using (public.is_admin()) with check (public.is_admin());
@@ -582,9 +587,12 @@ create policy "newsletter admin read" on public.newsletter_subscribers for selec
 -- Stock 5, order 3 -> OK (2 left). Next order 3 -> refused. Order 2 -> OK (0 left).
 -- Stock 0 -> refused. unlimited_orders products are exempt. Rows are locked,
 -- so two simultaneous orders can never oversell.
+alter table public.orders alter column payment set default 'Cash on delivery';
+alter table public.orders alter column payment_status set default 'Pending';
+alter table public.order_items add column if not exists size text;
 drop function if exists public.place_order(jsonb, jsonb, text);
 drop function if exists public.place_order(jsonb, jsonb);
-create or replace function public.place_order(p_customer jsonb, p_items jsonb, p_payment text default 'Card payment (Test mode)')
+create or replace function public.place_order(p_customer jsonb, p_items jsonb, p_payment text default 'Cash on delivery')
 returns jsonb
 language plpgsql
 security definer
@@ -592,7 +600,6 @@ set search_path = public
 as $$
 declare
   v_item jsonb;
-  v_wanted jsonb;
   v_product public.products%rowtype;
   v_shop public.shops%rowtype;
   v_qty int;
@@ -604,8 +611,11 @@ declare
   v_fee int := 250;
   v_free_over int := 5000;
 begin
-  if p_payment <> 'Card payment (Test mode)' then
-    raise exception 'Please pay by debit or credit card. Card is the only payment method on JAYVA.';
+  if auth.uid() is null or not exists (
+    select 1 from public.profiles where id = auth.uid() and (role = 'customer' or is_buyer)
+  ) then raise exception 'Buyer sign-in required.'; end if;
+  if p_payment is distinct from 'Cash on delivery' then
+    raise exception 'Only cash on delivery is available.';
   end if;
   if coalesce(trim(p_customer ->> 'name'), '') = ''
      or coalesce(trim(p_customer ->> 'phone'), '') = ''
@@ -617,16 +627,19 @@ begin
     raise exception 'Your cart is empty.';
   end if;
 
-  -- Aggregate duplicate slugs so splitting a product across lines can
-  -- never bypass the stock cap, then validate + lock every product row.
-  select coalesce(jsonb_agg(jsonb_build_object('slug', slug, 'qty', qty)), '[]'::jsonb)
-    into v_wanted
-    from (
-      select elem ->> 'slug' as slug, sum((elem ->> 'qty')::int) as qty
-      from jsonb_array_elements(p_items) elem
-      group by elem ->> 'slug'
-    ) grouped;
-  for v_item in select * from jsonb_array_elements(v_wanted) loop
+  if exists (select 1 from jsonb_array_elements(p_items) e
+             where coalesce(e->>'qty','') !~ '^[1-9][0-9]{0,8}$') then
+    raise exception 'Invalid quantity.';
+  end if;
+  -- Lock in slug order. Deduct each size under the same product lock.
+  -- Any failed line rolls the whole transaction back.
+  for v_item in
+    select jsonb_build_object('slug', e->>'slug', 'size', coalesce(e->>'size',''),
+                              'qty', sum((e->>'qty')::int))
+    from jsonb_array_elements(p_items) e
+    group by e->>'slug', coalesce(e->>'size','')
+    order by e->>'slug'
+  loop
     v_qty := (v_item ->> 'qty')::int;
     if v_qty is null or v_qty < 1 then
       raise exception 'Invalid quantity.';
@@ -647,9 +660,19 @@ begin
     if not v_product.unlimited_orders and v_qty > v_product.stock then
       raise exception 'INSUFFICIENT_STOCK:%:%', v_product.stock, v_product.name;
     end if;
+    if not (case
+      when v_product.name ~* '(sneakers?|shoes?|boots?)\M' then
+        v_item->>'size' in ('EU 38','EU 39','EU 40','EU 41','EU 42','EU 43','EU 44','EU 45')
+      when v_product.name ~* '(jackets?|hoodies?|shirts?)\M' then
+        v_item->>'size' in ('XS','S','M','L','XL','XXL')
+      else v_item->>'size' = '' end) then
+      raise exception 'Choose a valid size for %', v_product.name;
+    end if;
+    update public.products set stock = stock - v_qty
+      where id = v_product.id and not unlimited_orders;
     v_subtotal := v_subtotal + v_product.price * v_qty;
     v_lines := v_lines || jsonb_build_object(
-      'slug', v_product.slug, 'name', v_product.name, 'image', v_product.image,
+      'slug', v_product.slug, 'size', v_item->>'size', 'name', v_product.name || case when v_item->>'size' = '' then '' else ' · ' || (v_item->>'size') end, 'image', v_product.image,
       'price', v_product.price, 'qty', v_qty, 'promoPercent', v_product.promo_percent,
       'shopId', v_product.shop_id, 'shopSlug', v_shop.slug, 'shopName', v_shop.name,
       'itemStatus', 'Pending');
@@ -662,24 +685,21 @@ begin
 
   insert into public.orders (order_number, user_id, customer, subtotal, delivery, total, payment, payment_status)
   values (v_order_number, auth.uid(), p_customer, v_subtotal, v_delivery,
-          v_subtotal + v_delivery, p_payment, 'Paid')
+          v_subtotal + v_delivery, p_payment, 'Pending')
   returning id into v_order_id;
 
   for v_item in select * from jsonb_array_elements(v_lines) loop
-    insert into public.order_items (order_id, product_slug, name, image, price, qty, promo_percent, shop_id, shop_slug, shop_name, item_status)
-    values (v_order_id, v_item ->> 'slug', v_item ->> 'name', v_item ->> 'image',
+    insert into public.order_items (order_id, size, product_slug, name, image, price, qty, promo_percent, shop_id, shop_slug, shop_name, item_status)
+    values (v_order_id, nullif(v_item->>'size',''), v_item ->> 'slug', v_item ->> 'name', v_item ->> 'image',
             (v_item ->> 'price')::int, (v_item ->> 'qty')::int,
             coalesce((v_item ->> 'promoPercent')::numeric, 3),
             nullif(v_item ->> 'shopId', '')::uuid, v_item ->> 'shopSlug', v_item ->> 'shopName', 'Pending');
-    update public.products
-      set stock = stock - (v_item ->> 'qty')::int
-      where slug = v_item ->> 'slug' and not unlimited_orders;
   end loop;
 
   return jsonb_build_object(
     'orderNumber', v_order_number,
     'status', 'Pending',
-    'payment', p_payment, 'paymentStatus', 'Paid',
+    'payment', p_payment, 'paymentStatus', 'Pending',
     'items', v_lines,
     'subtotal', v_subtotal,
     'delivery', v_delivery,
@@ -689,7 +709,7 @@ end;
 $$;
 
 revoke all on function public.place_order(jsonb, jsonb, text) from public;
-grant execute on function public.place_order(jsonb, jsonb, text) to anon, authenticated;
+grant execute on function public.place_order(jsonb, jsonb, text) to authenticated;
 
 -- ---------- Cancel order: admin only, stock restored exactly once ----------
 create or replace function public.cancel_order(p_order_number text)
@@ -780,9 +800,7 @@ begin
     and status in ('Approved', 'Refund paid')
     and payout_adjusted_at is null;
 
-  select case coalesce(payout_method ->> 'method', 'bank')
-           else 'Bank transfer' end
-    into v_method from public.shops where id = p_shop_id;
+  v_method := 'Bank transfer';
 
   insert into public.payouts (shop_id, reference, amount, gross, commission, method, status, order_numbers, due_date, paid_at)
   values (p_shop_id,

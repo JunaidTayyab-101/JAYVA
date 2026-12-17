@@ -102,7 +102,7 @@ export function SellLandingPage() {
   if (signedInSellerShop()) return <Navigate to="/seller" replace />;
   const benefits = [
     { icon: Users, title: 'Customers across Pakistan', text: 'Your products appear in JAYVA search, categories and deals — in front of shoppers in every major city, from day one.' },
-    { icon: Banknote, title: 'Online payment, handled', text: 'Buyers pay by debit or credit card, and your earnings are paid to your bank account.' },
+    { icon: Banknote, title: 'Cash on delivery', text: 'Buyers pay the courier in cash when the order arrives.' },
     { icon: BarChart3, title: 'A dashboard that feels premium', text: 'Sales, orders, stock alerts, earnings and payouts — one beautiful workspace, on mobile and desktop.' },
     { icon: ShieldCheck, title: 'Trust that sells', text: 'Verified shop badges, real ratings and JAYVA buyer protection make customers confident to order from your shop.' },
     { icon: Truck, title: 'You dispatch, we bring orders', text: 'No website to build, no ads to run. List your products, keep stock accurate, dispatch on time — orders come to you.' },
@@ -118,7 +118,7 @@ export function SellLandingPage() {
     { icon: Boxes, title: 'Keep stock accurate', text: 'Your listed stock is a promise. JAYVA never allows orders beyond your stock, so keep quantities updated.' },
     { icon: Timer, title: 'Dispatch on time', text: 'Confirm and dispatch orders within 1–2 working days. Late dispatch lowers your shop rating.' },
     { icon: ShieldCheck, title: 'Honest pricing', text: 'No fake discounts, no hidden charges. The price on your product card is the price the buyer pays.' },
-    { icon: RotateCcw, title: 'Respect returns', text: 'Damaged or wrong items are returned within 7 days. Smooth returns build your rating and repeat buyers.' },
+    { icon: RotateCcw, title: 'Respect returns', text: 'Honour the return terms shown on your products. Smooth returns build your rating and repeat buyers.' },
     { icon: AlertTriangle, title: 'Fraud means suspension', text: 'Fake products, fake orders or cheating buyers will suspend your shop and hold payouts. JAYVA Admin enforces this strictly.' },
   ];
   const faqs = [
@@ -145,7 +145,7 @@ export function SellLandingPage() {
               Your shop.<br />Pakistan&rsquo;s marketplace.<br /><span className="text-brass">Your growth.</span>
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-ivory/75">
-              Open your own shop on JAYVA and sell to customers across Pakistan — with secure online payment,
+              Open your own shop on JAYVA and sell to customers across Pakistan — with cash on delivery,
               a premium seller dashboard and payouts you can track rupee by rupee.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
@@ -159,7 +159,7 @@ export function SellLandingPage() {
             <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-ivory/70">
               <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-brass" /> Free to open</span>
               <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-brass" /> No upfront fee</span>
-              <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-brass" /> Online payment handled by JAYVA</span>
+              <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-brass" /> Cash on delivery</span>
             </div>
           </div>
           <div className="relative">
@@ -278,7 +278,7 @@ function SellerAuthShell({ eyebrow, title, subtitle, children, footer }) {
           <h1 className="mt-3 font-display text-4xl font-semibold leading-tight sm:text-5xl">Your shop, beautifully run.</h1>
           <p className="mt-4 text-ivory/70">Products, orders, earnings and payouts — one premium seller workspace in your JAYVA colours.</p>
           <div className="mt-8 flex flex-wrap gap-2">
-            {['Free to open', 'Premium seller dashboard', 'Online payment handled', 'Strict seller privacy'].map((t) => (
+            {['Free to open', 'Premium seller dashboard', 'Cash on delivery', 'Strict seller privacy'].map((t) => (
               <span key={t} className="rounded-full border border-ivory/25 px-3 py-1.5 text-xs font-semibold text-ivory/85">{t}</span>
             ))}
           </div>
@@ -1648,9 +1648,9 @@ export function PublicShopPage() {
 
       <section className="mx-auto grid max-w-7xl gap-5 px-4 pb-16 sm:px-6 md:grid-cols-3">
         {[
-          { icon: Truck, title: 'Delivery', text: shop.deliveryPolicy },
-          { icon: RotateCcw, title: 'Returns', text: shop.returnsPolicy },
-          { icon: ShieldCheck, title: 'JAYVA protection', text: 'Online Payment and JAYVA buyer protection on every order from this shop.' },
+          { icon: Truck, title: 'Delivery', text: shop.deliveryPolicy || '2–4 working days' },
+          { icon: RotateCcw, title: 'Returns', text: shop.returnsPolicy || '7 days from delivery for damaged or incorrect items' },
+          { icon: ShieldCheck, title: 'JAYVA protection', text: 'Cash on delivery and JAYVA buyer protection on every order from this shop.' },
         ].map((c) => (
           <article key={c.title} className="min-w-0 rounded-3xl bg-white p-5 text-left shadow-card sm:p-6">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage text-emerald"><c.icon className="h-5 w-5 shrink-0" /></span>

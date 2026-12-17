@@ -5,7 +5,7 @@ import {
   LayoutGrid, Menu, Package, RotateCcw, Search, Shirt, ShoppingBag, Smartphone,
   Sofa, Sparkles, Tv, Truck, User, X,
 } from 'lucide-react';
-import { useStore } from '../context/StoreContext.jsx';
+import { useStore, matchesSearch } from '../context/StoreContext.jsx';
 import { signedInSellerShop } from '../seller/sellerStore.jsx';
 
 /* The Seller Dashboard link belongs only to a signed-in seller account.
@@ -54,7 +54,7 @@ export function SearchBar({ className = '', onDone }) {
   const { products, categories } = useStore();
   const term = q.trim().toLowerCase();
   const suggestions = term.length < 2 ? [] : [
-    ...products.filter((p) => `${p.name} ${p.brand} ${p.category}`.toLowerCase().includes(term))
+    ...products.filter((p) => matchesSearch(p, term))
       .slice(0, 6).map((p) => ({ key: `p-${p.slug}`, label: p.name, hint: p.brand, image: p.image, to: `/product/${p.slug}` })),
     ...categories.filter((c) => c.name.toLowerCase().includes(term))
       .slice(0, 2).map((c) => ({ key: `c-${c.slug}`, label: c.name, hint: 'Category', image: c.image, to: `/products?category=${c.slug}` })),
@@ -271,7 +271,7 @@ export function Header() {
       <div className="bg-emerald text-ivory">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2 text-xs font-medium sm:px-6">
           <span className="flex min-w-0 items-center gap-2"><Truck className="h-3.5 w-3.5 shrink-0 text-brass" /><span className="min-w-0 truncate"> {settings?.announcement || 'Free delivery across Pakistan on orders over Rs. 5,000'}</span></span>
-          <span className="hidden shrink-0 sm:block">Secure online payment · 7-day easy returns</span>
+          <span className="hidden shrink-0 sm:block">Cash on delivery · See product return terms</span>
         </div>
       </div>
       <div className="border-b border-emerald/10 bg-ivory/95 backdrop-blur">
@@ -383,7 +383,7 @@ export function Footer() {
       <div className="border-t border-ivory/15">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-ivory/60 sm:px-6">
           <span>© {new Date().getFullYear()} JAYVA. Shop Smart. Live Better.</span>
-          <span>Secure online payment · 7-day easy returns · Nationwide delivery</span>
+          <span>Cash on delivery · See product return terms · Nationwide delivery</span>
         </div>
       </div>
     </footer>

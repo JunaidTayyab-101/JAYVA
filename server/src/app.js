@@ -253,7 +253,7 @@ const normalizeOrder = (row) => ({
   status: row.status,
   customer: row.customer || {},
   items: (row.order_items || row.items || []).map((i) => ({
-    slug: i.product_slug || i.slug, name: i.name, image: i.image || '', price: i.price, qty: i.qty,
+    slug: i.product_slug || i.slug, size: i.size, name: i.name, image: i.image || '', price: i.price, qty: i.qty,
     shopId: i.shop_id || i.shopId || null,
     promoPercent: Number(i.promo_percent ?? i.promoPercent ?? 3),
     shopSlug: i.shop_slug || i.shopSlug || null,
@@ -262,7 +262,7 @@ const normalizeOrder = (row) => ({
     deliveredAt: i.delivered_at || i.deliveredAt || null,
   })),
   subtotal: row.subtotal, delivery: row.delivery, total: row.total,
-  payment: row.payment || 'Card payment (Test mode)', paymentStatus: row.payment_status || 'Paid (test)',
+  payment: row.payment || 'Unknown', paymentStatus: row.payment_status || 'Pending',
   estimatedDeliveryDays: row.estimated_delivery_days ?? row.estimatedDeliveryDays ?? null,
   customerMessage: row.customer_message ?? row.customerMessage ?? '',
   stockRestored: Boolean(row.stock_restored ?? row.stockRestored),
@@ -693,59 +693,30 @@ app.post('/api/track', wrap(async (req, res) => {
   res.status(201).json({ ok: true, shopSlug, productSlug });
 }));
 
-const CARD_PAYMENT_LABEL = 'Card payment (Test mode)';
-app.post('/api/orders', wrap(async (req, res) => {
-  const { items } = req.body || {};
-  const paymentMethod = String(req.body?.paymentMethod || 'card').toLowerCase();
-  if (paymentMethod !== 'card') {
-    return res.status(400).json({ error: 'Please pay by debit or credit card. Card is the only payment method on JAYVA.' });
-  }
-  const customer = { ...(req.body?.customer || {}) };
-  // Signed-in demo buyer ka order usi ke account mein jata hai.
-  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (!isConfigured && (demoBuyerTokens.has(bearer) || demoLinkedTokens.has(bearer))) customer.email = demoBuyerTokens.get(bearer) || demoLinkedTokens.get(bearer);
+app.post('/api/orders', requireBuyer, wrap(async (req, res) => {
+  if (!isConfigured) return res.status(503).json({ error: 'Checkout is unavailable until order storage is connected.' });
+  const { items, paymentMethod } = req.body || {};
+  if (paymentMethod !== 'cod') return res.status(400).json({ error: 'Only cash on delivery is available.' });
+  const customer = { ...req.body?.customer, email: req.buyer.email };
   if (!customer?.name?.trim() || !customer?.phone?.trim() || !customer?.address?.trim() || !customer?.city?.trim()) {
     return res.status(400).json({ error: 'Name, phone, address and city are required.' });
   }
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Your cart is empty.' });
 
-  if (isConfigured) {
-    // Atomic: place_order RPC locks product rows, enforces exact stock, deducts, writes order.
-    const { data, error } = await clientFor(req).rpc('place_order', {
-      p_customer: customer,
-      p_items: items.map((i) => ({ slug: i.slug, qty: Number(i.qty) })),
-      p_payment: CARD_PAYMENT_LABEL,
-    });
-    if (error) {
-      const insufficient = /INSUFFICIENT_STOCK/.test(error.message);
-      return res.status(insufficient ? 409 : 400).json({ error: error.message.replace(/^INSUFFICIENT_STOCK:\d+:/, 'Not enough stock for ') });
-    }
-    return res.status(201).json({ order: data });
+  if (items.some(i => !i?.slug || !Number.isSafeInteger(i.qty) || i.qty < 1)) {
+    return res.status(400).json({ error: 'Invalid order item.' });
   }
-
-  // Demo mode: same exact stock rule against in-memory stock.
-  const check = validateOrderItems(items, demoProducts.filter((p) => p.active !== false && shopVisible(demoShops.find((s) => s.slug === p.shopSlug))));
-  if (!check.ok) return res.status(check.code === 'INSUFFICIENT_STOCK' ? 409 : 400).json({ error: check.error, code: check.code, available: check.available });
-  const totals = priceOrder(check.lines, demoSettings);
-  for (const { product, qty } of check.lines) {
-    if (!product.unlimited) product.stock -= qty;
+  const { data, error } = await clientFor(req).rpc('place_order', {
+    p_customer: customer,
+    p_items: items.map(({ slug, qty, size }) => ({ slug, qty, size })),
+    p_payment: 'Cash on delivery',
+  });
+  if (error) {
+    const insufficient = /INSUFFICIENT_STOCK/.test(error.message);
+    return res.status(insufficient ? 409 : 400).json({ error: error.message.replace(/^INSUFFICIENT_STOCK:\d+:/, 'Not enough stock for ') });
   }
-  const order = {
-    orderNumber: `JV-${Date.now().toString(36).toUpperCase()}`,
-    date: new Date().toISOString(),
-    status: 'Pending',
-    customer,
-    payment: CARD_PAYMENT_LABEL, paymentStatus: 'Paid (test)',
-    items: check.lines.map(({ product, qty }) => ({ slug: product.slug, name: product.name, image: product.image, price: product.price, qty, promoPercent: promoOf(product), shopSlug: product.shopSlug, shopName: product.shopName, itemStatus: 'Pending' })),
-    ...totals,
-    estimatedDeliveryDays: 4, customerMessage: '', stockRestored: false, deliveredAt: null,
-    cancelReason: null, cancelledBy: null, cancelledAt: null,
-    buyerEmail: customer.email || null,
-  };
-  demoOrders.unshift(order);
-  res.status(201).json({ order });
+  res.status(201).json({ order: data });
 }));
-
 
 // ---------- Buyer orders: My Orders, Details, Track, Cancel, Returns ----------
 const orderCounts = (orders) => ({
@@ -1300,11 +1271,23 @@ app.put('/api/admin/orders/:orderNumber', requireAdmin, wrap(async (req, res) =>
     const { error } = await sb.rpc('cancel_order', { p_order_number: req.params.orderNumber });
     if (error) return res.status(400).json({ error: error.message });
   }
+  const collected = req.body?.paymentStatus === 'Paid';
+  if (collected && status !== 'Delivered') {
+    return res.status(400).json({ error: 'Collection requires delivery confirmation.' });
+  }
   const patch = { estimated_delivery_days: estimatedDeliveryDays, customer_message: customerMessage };
   if (status && status !== 'Cancelled') patch.status = status;
-  if (status === 'Delivered') patch.delivered_at = new Date().toISOString();
-  const { data, error } = await sb.from('orders').update(patch)
-    .eq('order_number', req.params.orderNumber).select('*, order_items(*)').single();
+  if (status === 'Delivered') {
+    const { data: current, error: lookupError } = await sb.from('orders')
+      .select('delivered_at').eq('order_number', req.params.orderNumber).single();
+    if (lookupError) return res.status(400).json({ error: lookupError.message });
+    patch.delivered_at = current.delivered_at || new Date().toISOString();
+  }
+  if (collected) patch.payment_status = 'Paid';
+  let query = sb.from('orders').update(patch).eq('order_number', req.params.orderNumber);
+  if (status && status !== 'Cancelled') query = query.neq('status', 'Cancelled');
+  if (collected) query = query.eq('payment', 'Cash on delivery').eq('payment_status', 'Pending');
+  const { data, error } = await query.select('*, order_items(*)').single();
   if (error) return res.status(400).json({ error: error.message });
   res.json({ order: normalizeOrder(data) });
 }));

@@ -24,7 +24,8 @@ function useCountdown() {
 }
 
 export default function Home() {
-  const { products, categories, recent, bySlug, stockOf } = useStore();
+  const { settings, products, categories, recent, bySlug, stockOf } = useStore();
+  const threshold = formatPKR(settings.freeDeliveryOver ?? 5000);
   const { hash } = useLocation();
   const countdown = useCountdown();
   useEffect(() => {
@@ -52,13 +53,13 @@ export default function Home() {
             Everything you love,<br />one <span className="text-brass">beautiful</span> marketplace.
           </h1>
           <p className="mt-5 max-w-lg text-base leading-relaxed text-charcoal/70">
-            Electronics, fashion, home, beauty, sports and more — quality-checked products, honest PKR prices and secure online payment, delivered anywhere in Pakistan.
+            Electronics, fashion, home, beauty, sports and more — quality-checked products, honest PKR prices and cash on delivery, delivered anywhere in Pakistan.
           </p>
           <SearchBar className="mt-7 max-w-lg" />
           <div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 text-sm font-medium text-charcoal/70">
-            <span className="flex min-w-0 items-center gap-2"><Truck className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">Free delivery over Rs. 5,000</span></span>
-            <span className="flex min-w-0 items-center gap-2"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">Online Payment</span></span>
-            <span className="flex min-w-0 items-center gap-2"><RotateCcw className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">7-day easy returns</span></span>
+            <span className="flex min-w-0 items-center gap-2"><Truck className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">Free delivery from {threshold}</span></span>
+            <span className="flex min-w-0 items-center gap-2"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">Cash on delivery</span></span>
+            <span className="flex min-w-0 items-center gap-2"><RotateCcw className="h-4 w-4 shrink-0 text-emerald" /> <span className="min-w-0 break-words">Seller return terms</span></span>
           </div>
         </div>
         <div className="relative mx-auto w-full max-w-xl">
@@ -127,7 +128,7 @@ export default function Home() {
           <div className="p-8 text-left sm:p-12">
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald">Quality checked</p>
             <h2 className="mt-3 font-display text-4xl font-semibold leading-tight text-emerald">Honest prices, delivered to your door</h2>
-            <p className="mt-4 max-w-md text-charcoal/70">Every product is quality-checked before dispatch, with secure online payment and free delivery on orders over Rs. 5,000.</p>
+            <p className="mt-4 max-w-md text-charcoal/70">Every product is quality-checked before dispatch, with cash on delivery and free delivery on orders from {threshold}.</p>
             <Link to="/products" className="btn-primary mt-7">Start shopping <ArrowRight className="h-4 w-4" /></Link>
           </div>
           <div className="relative min-h-64">
@@ -155,10 +156,10 @@ export default function Home() {
         <SectionHeading eyebrow="The JAYVA promise" title="Why Choose JAYVA" />
         <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {[
-            [Truck, 'Fast nationwide delivery', 'Dispatched in 1–2 days, delivered in 2–4 working days across Pakistan. Free over Rs. 5,000.'],
-            [ShieldCheck, 'Secure online payment', 'Pay by debit or credit card at checkout. Test mode is on for now, so no real charge is made.'],
+            [Truck, 'Fast nationwide delivery', 'Check the product page for the seller’s delivery estimate.'],
+            [ShieldCheck, 'Cash on delivery', 'Pay the courier in cash when your order arrives.'],
             [BadgeCheck, 'Quality checked', 'Every product is checked before dispatch, with honest stock and real PKR prices.'],
-            [RotateCcw, '7-day easy returns', 'Changed your mind? Return within 7 days for a refund or exchange, no questions asked.'],
+            [RotateCcw, 'Seller return terms', 'Check the product page for return eligibility and the return window before ordering.'],
           ].map(([Icon, title, text]) => (
             <div key={title} className="flex h-full min-w-0 flex-col rounded-3xl bg-white p-5 shadow-card sm:p-6">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sage text-emerald"><Icon className="h-6 w-6 shrink-0" /></span>

@@ -389,7 +389,21 @@ export function AdminProvider({ children }) {
     return true;
   }, [sync, showToast]);
 
-  const updateOrder = useCallback((orderNumber, patch) => {
+  const updateOrder = useCallback(async (orderNumber, patch) => {
+    if (isApiMode) {
+      try {
+        const { order } = await adminFetch('/api/admin/orders/' + encodeURIComponent(orderNumber), {
+          method: 'PUT', body: JSON.stringify(patch),
+        });
+        if (!order?.orderNumber) throw new Error('Order update was not confirmed.');
+        setDb(prev => ({ ...prev, orders: prev.orders.map(o => o.orderNumber === orderNumber ? order : o) }));
+        showToast('Order updated.');
+        return true;
+      } catch (error) {
+        showToast(error.message);
+        return false;
+      }
+    }
     setDb((prev) => {
       const orders = prev.orders.map((o) => ({ ...o }));
       const order = orders.find((o) => o.orderNumber === orderNumber);
@@ -415,9 +429,9 @@ export function AdminProvider({ children }) {
       }
       return { ...prev, orders, products };
     });
-    sync(`/api/admin/orders/${orderNumber}`, 'PUT', patch);
     showToast('Order updated.');
-  }, [sync, showToast]);
+    return true;
+  }, [adminFetch, showToast]);
 
   // Admin management: ONLY the Main Admin can make/remove Admins or delete
   // accounts, and the Main Admin account itself can never be deleted or
