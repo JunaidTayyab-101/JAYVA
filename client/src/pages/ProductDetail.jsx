@@ -9,7 +9,7 @@ import { rankCompare } from '../lib/promo.js';
 export default function ProductDetail() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { bySlug, products, categories, addToCart, cart, stockOf, wishlist, toggleWishlist, markViewed, showToast } = useStore();
+  const { bySlug, shops, products, categories, addToCart, cart, stockOf, wishlist, toggleWishlist, markViewed, showToast } = useStore();
   const product = bySlug[slug];
   const [imgIdx, setImgIdx] = useState(0);
   const [size, setSize] = useState('');
@@ -61,6 +61,9 @@ export default function ProductDetail() {
   const soldOut = stock <= 0;
   const pct = salePct(product);
   const category = categories.find((c) => c.slug === product.category);
+  const shop = shops.find(s => s.slug === product.shopSlug);
+  const delivery = shop?.deliveryPolicy || '2–4 working days';
+  const returns = shop?.returnsPolicy || '7 days from delivery for damaged or incorrect items';
   const sizes = sizesFor(product);
   const needsSize = sizes.length > 0 && !sizes.includes(size);
   const gallery = [product.image, ...(product.gallery || [])].filter(Boolean)
@@ -165,7 +168,7 @@ export default function ProductDetail() {
           </div>
 
           <div className="mt-8 grid gap-3 rounded-3xl bg-white p-5 shadow-card sm:grid-cols-3">
-            {[[Truck, '2–4 working days'], [ShieldCheck, 'Cash on delivery'], [RotateCcw, '7-day returns']].map(([Icon, text]) => (
+            {[[Truck, 'Delivery terms below'], [ShieldCheck, 'Cash on delivery'], [RotateCcw, 'Returns terms below']].map(([Icon, text]) => (
               <div key={text} className="flex items-center gap-2.5 text-sm font-medium text-charcoal/75">
                 <Icon className="h-5 w-5 shrink-0 text-emerald" /> {text}
               </div>
@@ -175,7 +178,7 @@ export default function ProductDetail() {
           <div className="mt-8">
             <h2 className="flex items-center gap-2 font-display text-2xl font-semibold text-emerald"><BadgeCheck className="h-5 w-5 text-brass" /> Specifications</h2>
             <dl className="mt-4 overflow-hidden rounded-3xl bg-white shadow-card">
-              {Object.entries({ ...product.specs, Delivery: '2–4 working days', Returns: '7 days from delivery for damaged or incorrect items' }).map(([k, v], i) => (
+              {Object.entries({ ...product.specs, Delivery: delivery, Returns: returns }).map(([k, v], i) => (
                 <div key={k} className={`grid grid-cols-[140px_1fr] gap-4 px-5 py-3.5 text-sm ${i % 2 ? 'bg-ivory/70' : ''}`}>
                   <dt className="font-semibold text-charcoal/60">{k}</dt>
                   <dd className="text-charcoal/85">{v}</dd>
