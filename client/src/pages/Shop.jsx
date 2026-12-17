@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import { useStore } from '../context/StoreContext.jsx';
+import { useStore, matchesSearch } from '../context/StoreContext.jsx';
 import { ProductGrid, SectionHeading } from '../components/ProductCard.jsx';
 import { formatPKR } from '../lib/api.js';
 import { rankCompare } from '../lib/promo.js';
@@ -16,23 +16,33 @@ const SORTS = [
 
 export function useFiltered({ initialCategory = '', query = '' } = {}) {
   const { products, stockOf } = useStore();
-  const [category, setCategory] = useState(initialCategory);
-  const [brands, setBrands] = useState([]);
-  const [maxPrice, setMaxPrice] = useState(70000);
-  const [inStockOnly, setInStockOnly] = useState(false);
-  const [sort, setSort] = useState('featured');
-
-  const allBrands = useMemo(() => [...new Set(products.map((p) => p.brand))].sort(), [products]);
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let list = products.filter((p) => {
-      if (category && p.category !== category) return false;
-      if (brands.length && !brands.includes(p.brand)) return false;
-      if (p.price > maxPrice) return false;
-      if (inStockOnly && stockOf(p) <= 0) return false;
-      if (q && !`${p.name} ${p.brand} ${p.category}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+  const [params, setParams] = useSearchParams();
+  const category = params.get('category') || initialCategory;
+  const brands = params.getAll('brand');
+  const maxPrice = Math.min(70000, Math.max(1000, Number(params.get('max')) || 70000));
+  const inStockOnly = params.get('stock') === '1';
+  const sort = params.get('sort') || 'featured';
+  const update = changes => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      next.delete(key);
+      for (const item of [value].flat()) if (item) next.append(key, item);
+    }
+    setParams(next, { replace: true, preventScrollReset: true });
+  };
+  const setCategory = value => update({ category: value, brand: [] });
+  const setBrands = brand => update({ brand });
+  const setMaxPrice = value => update({ max: value < 70000 ? value : null });
+  const setInStockOnly = value => update({ stock: value ? '1' : null });
+  const setSort = value => update({ sort: value === 'featured' ? null : value });
+  const scope = products.filter(p => (!category || p.category === category) && (!query || matchesSearch(p, query)));
+  const allBrands = [...new Set(scope.map(p => p.brand))].sort();
+  const facet = skip => scope.filter(p =>
+    (skip === 'brand' || !brands.length || brands.includes(p.brand)) &&
+    (skip === 'price' || maxPrice === 70000 || p.price <= maxPrice) &&
+    (skip === 'stock' || !inStockOnly || stockOf(p) > 0));
+  const results = (() => {
+    const list = facet();
     const by = {
       'price-asc': (a, b) => a.price - b.price,
       'price-desc': (a, b) => b.price - a.price,
@@ -43,12 +53,12 @@ export function useFiltered({ initialCategory = '', query = '' } = {}) {
       featured: rankCompare(stockOf),
     };
     return [...list].sort(by[sort] || by.featured);
-  }, [products, category, brands, maxPrice, inStockOnly, sort, query, stockOf]);
+  })();
 
   return {
-    results, allBrands, category, setCategory, brands, setBrands,
+    results, facet, allBrands, category, setCategory, brands, setBrands,
     maxPrice, setMaxPrice, inStockOnly, setInStockOnly, sort, setSort,
-    clear: () => { setCategory(''); setBrands([]); setMaxPrice(70000); setInStockOnly(false); },
+    clear: () => update({ category: null, brand: [], max: null, stock: null, sort: null }),
   };
 }
 
@@ -124,8 +134,11 @@ export function SelectedChips({ f, className = '' }) {
    selected chips, clear-all and live result count. Same panel powers the
    mobile filter drawer. */
 function FilterPanel({ f }) {
-  const { categories, products, stockOf } = useStore();
-  const brandCount = (b) => products.filter((p) => p.brand === b).length;
+  const { categories, stockOf } = useStore();
+  const products = f.facet('stock');
+  const brandScope = f.facet('brand');
+  const priceScope = f.facet('price');
+  const brandCount = (b) => brandScope.filter((p) => p.brand === b).length;
   const inStockCount = products.filter((p) => stockOf(p) > 0).length;
   const active = activeFilterCount(f);
   return (
@@ -152,7 +165,7 @@ function FilterPanel({ f }) {
 
         <div className="border-t border-emerald/10" />
         <section aria-label="Price filter">
-          <SectionTitle right={<span className="text-xs font-semibold text-emerald">{formatPKR(f.maxPrice)}</span>}>Price</SectionTitle>
+          <SectionTitle right={<span className="text-xs font-semibold text-emerald">{f.maxPrice === 70000 ? 'All prices' : formatPKR(f.maxPrice)}</span>}>Price</SectionTitle>
           <input
             type="range" min="1000" max="70000" step="1000" value={f.maxPrice}
             onChange={(e) => f.setMaxPrice(Number(e.target.value))}
@@ -166,7 +179,7 @@ function FilterPanel({ f }) {
               <RadioRow
                 key={value} name="filter-price" checked={f.maxPrice === value}
                 onChange={() => f.setMaxPrice(value)} label={label}
-                count={products.filter((p) => p.price <= value).length}
+                count={priceScope.filter(p => value === 70000 || p.price <= value).length}
               />
             ))}
           </div>
@@ -207,8 +220,6 @@ export function ProductsPage() {
   const { categories } = useStore();
   const [drawer, setDrawer] = useState(false);
   const f = useFiltered({ initialCategory: params.get('category') || '' });
-  const paramCategory = params.get('category') || '';
-  useEffect(() => { f.setCategory(paramCategory); }, [paramCategory]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!drawer) return undefined;
     const prev = document.body.style.overflow;
