@@ -1,3 +1,23 @@
+export function sizesFor(product) {
+  if (/^(?:.*)(sneakers?|shoes?|boots?)\b/i.test(product.name)) return ['EU 38','EU 39','EU 40','EU 41','EU 42','EU 43','EU 44','EU 45'];
+  if (/(jackets?|hoodies?|shirts?)\b/i.test(product.name)) return ['XS','S','M','L','XL','XXL'];
+  return [];
+}
+
+export function unitsInCart(cart, slug, except) {
+  return Object.entries(cart).reduce((sum, [key, n]) =>
+    key !== except && key.split('|')[0] === slug ? sum + n : sum, 0);
+}
+
+export function matchesSearch(p, term) {
+  const normalize = text => text.toLowerCase()
+    .replace(/\b(ear[ -]?phones?|ear[ -]?buds?|earpods?|headphones?)\b/g, 'earbuds')
+    .replace(/\b(bluetooth|wireless|tws)\b/g, 'wireless')
+    .replace(/\b(sneakers?|shoes?|trainers?)\b/g, 'shoes');
+  const text = normalize([p.name,p.brand,p.category,p.description,...Object.values(p.specs || {})].join(' '));
+  return normalize(term.trim()).split(/\s+/).every(token => text.includes(token));
+}
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { products as demoProducts, categories as demoCategories } from '../data/catalog.js';
 import { demoShops, withShop } from '../data/shops.js';
@@ -72,7 +92,9 @@ export function StoreProvider({ children }) {
   // Demo buyer ko har status ke seed orders dikhte hain; asal orders
   // (rawOrders) hamesha seed par jeette hain, number se dedupe hota hai.
   const orders = useMemo(() => {
-    if (isSupabaseConfigured || user?.email !== 'buyer@jayva.pk') return rawOrders;
+    if (isSupabaseConfigured) return rawOrders.filter(o => user?.email &&
+      (o.buyerEmail || o.customer?.email || '').toLowerCase() === user.email.toLowerCase());
+    if (user?.email !== 'buyer@jayva.pk') return rawOrders;
     const known = new Set(rawOrders.map((o) => o.orderNumber));
     return [...rawOrders, ...seedBuyerOrders().filter((o) => !known.has(o.orderNumber))]
       .sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -187,31 +209,29 @@ export function StoreProvider({ children }) {
     [deducted],
   );
 
-  const addToCart = useCallback((product, qty = 1) => {
-    const stock = stockOf(product);
-    if (stock <= 0) { showToast('This item is sold out.'); return false; }
-    let ok = true;
-    setCart((prev) => {
-      const next = (prev[product.slug] || 0) + qty;
-      if (next > stock) { ok = false; return { ...prev, [product.slug]: stock }; }
-      return { ...prev, [product.slug]: next };
-    });
-    showToast(ok ? 'Added to cart.' : `Only ${stock} in stock — cart set to maximum.`);
-    return ok;
-  }, [stockOf, showToast]);
+  const addToCart = useCallback((product, qty = 1, size = '') => {
+    const sizes = sizesFor(product);
+    if (sizes.length && !sizes.includes(size)) { showToast('Please choose a size.'); return false; }
+    const key = size ? product.slug + '|' + size : product.slug;
+    const available = stockOf(product) - unitsInCart(cart, product.slug);
+    if (qty < 1 || qty > available) { showToast('Not enough stock for this quantity.'); return false; }
+    setCart(prev => ({ ...prev, [key]: (prev[key] || 0) + qty }));
+    showToast('Added to cart.');
+    return true;
+  }, [stockOf, cart, showToast]);
 
-  const setQty = useCallback((slug, qty) => {
+  const setQty = useCallback((key, qty) => {
+    const [slug] = key.split('|');
     const product = bySlug[slug];
     if (!product) return;
-    const stock = stockOf(product);
-    setCart((prev) => {
+    const stock = stockOf(product) - unitsInCart(cart, slug, key);
+    if (qty > stock && qty > cart[key]) { showToast('Maximum stock reached.'); return; }
+    setCart(prev => {
       const next = { ...prev };
-      const clamped = Math.min(Math.max(0, qty), stock);
-      if (clamped <= 0) delete next[slug]; else next[slug] = clamped;
+      if (qty <= 0) delete next[key]; else next[key] = qty;
       return next;
     });
-    if (qty > stock) showToast(`Only ${stock} available in stock.`);
-  }, [bySlug, stockOf, showToast]);
+  }, [cart, bySlug, stockOf, showToast]);
 
   const removeFromCart = useCallback((slug) => {
     setCart((prev) => { const next = { ...prev }; delete next[slug]; return next; });
@@ -247,8 +267,12 @@ export function StoreProvider({ children }) {
 
   const cartItems = useMemo(
     () => Object.entries(cart)
-      .filter(([slug]) => bySlug[slug])
-      .map(([slug, qty]) => ({ product: bySlug[slug], qty, lineTotal: bySlug[slug].price * qty })),
+      .filter(([key]) => bySlug[key.split('|')[0]])
+      .map(([key, qty]) => {
+        const [slug, size = ''] = key.split('|');
+        const product = bySlug[slug];
+        return { key, product, size, qty, lineTotal: product.price * qty };
+      }),
     [cart, bySlug],
   );
   const cartCount = cartItems.reduce((n, i) => n + i.qty, 0);
@@ -257,54 +281,28 @@ export function StoreProvider({ children }) {
   const total = subtotal + delivery;
 
 
-  const placeOrder = useCallback(async (customer, paymentMethod = 'card') => {
-    if (cartItems.length === 0) throw new Error('Your cart is empty.');
-    // Exact stock rule, re-checked at checkout.
-    for (const { product, qty } of cartItems) {
-      const stock = stockOf(product);
-      if (qty > stock) throw new Error(`Only ${stock} of "${product.name}" left in stock. Please reduce the quantity.`);
-    }
-    let orderNumber = `JV-${Date.now().toString(36).toUpperCase()}`;
-    let serverTotals = null;
-    if (isApiMode) {
-      const r = await apiFetch('/api/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          customer, paymentMethod,
-          items: cartItems.map(({ product, qty }) => ({ slug: product.slug, qty })),
-        }),
-      });
-      orderNumber = r.order.orderNumber;
-      serverTotals = { subtotal: r.order.subtotal, delivery: r.order.delivery, total: r.order.total };
-    }
-    const order = {
-      orderNumber,
-      date: new Date().toISOString(),
-      status: 'Pending',
-      customer,
-      items: cartItems.map(({ product, qty }) => ({ slug: product.slug, name: product.name, image: product.image, price: product.price, qty, promoPercent: product.promoPercent ?? 3, shopSlug: product.shopSlug || null, shopName: product.shopName || null, itemStatus: 'Pending' })),
-      ...(serverTotals || { subtotal, delivery, total }),
-      payment: 'Card payment (Test mode)',
-      paymentStatus: 'Paid (test)',
-      estimatedDeliveryDays: 4, customerMessage: '', stockRestored: false,
-      cancelReason: null, cancelledBy: null, cancelledAt: null,
-      buyerEmail: customer.email || user?.email || null,
-    };
-    if (isApiMode) {
-      // Server already deducted stock; pull the fresh catalog instead of
-      // deducting again locally.
-      refreshCatalog().catch(() => {});
-    } else {
-      setDeducted((prev) => {
-        const next = { ...prev };
-        for (const { product, qty } of cartItems) if (!product.unlimited) next[product.slug] = (next[product.slug] || 0) + qty;
-        return next;
-      });
-    }
-    setRawOrders((prev) => [order, ...prev]);
+  const placeOrder = useCallback(async customer => {
+    if (!user?.email || !isApiMode || !isSupabaseConfigured || catalogSource !== 'api')
+      throw new Error('Checkout unavailable. Your cart has been saved.');
+    if (!cartItems.length) throw new Error('Your cart is empty.');
+    const items = cartItems.map(({ product, qty, size }) => {
+      const sizes = sizesFor(product);
+      if (sizes.length && !sizes.includes(size)) throw new Error('Remove the unsized item and choose a size on its product page.');
+      if (unitsInCart(cart, product.slug) > stockOf(product)) throw new Error('Please reduce the quantity of ' + product.name);
+      return { slug: product.slug, qty, size };
+    });
+    const { order: saved } = await apiFetch('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({ customer, items, paymentMethod: 'cod' }),
+    });
+    if (!saved?.orderNumber || saved.paymentStatus !== 'Pending' || !saved.items?.length)
+      throw new Error('Order could not be confirmed. Check My Orders before retrying.');
+    const order = { ...saved, customer, buyerEmail: user.email, date: new Date().toISOString() };
+    setRawOrders(prev => [order, ...prev.filter(o => o.orderNumber !== order.orderNumber)]);
     setCart({});
+    refreshCatalog().catch(() => {});
     return order;
-  }, [cartItems, stockOf, subtotal, delivery, total, refreshCatalog, user?.email]);
+  }, [cart, cartItems, stockOf, refreshCatalog, user?.email, catalogSource]);
 
   const cancelOrder = useCallback(async (orderNumber, reason) => {
     const order = orders.find((o) => o.orderNumber === orderNumber);
