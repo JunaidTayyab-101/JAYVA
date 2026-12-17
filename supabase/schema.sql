@@ -311,7 +311,7 @@ begin
     coalesce(new.raw_user_meta_data ->> 'name', split_part(new.email, '@', 1)),
     case when new.raw_user_meta_data ->> 'role' = 'seller' then 'seller' else 'customer' end,
     coalesce(new.raw_user_meta_data ->> 'role', 'customer') <> 'seller',
-    new.raw_user_meta_data ->> 'role' = 'seller'
+    coalesce(new.raw_user_meta_data ->> 'role', 'customer') = 'seller'
   )
   on conflict (id) do nothing;
   return new;
@@ -800,9 +800,7 @@ begin
     and status in ('Approved', 'Refund paid')
     and payout_adjusted_at is null;
 
-  select case coalesce(payout_method ->> 'method', 'bank')
-           else 'Bank transfer' end
-    into v_method from public.shops where id = p_shop_id;
+  v_method := 'Bank transfer';
 
   insert into public.payouts (shop_id, reference, amount, gross, commission, method, status, order_numbers, due_date, paid_at)
   values (p_shop_id,
