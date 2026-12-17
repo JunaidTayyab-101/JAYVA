@@ -148,7 +148,7 @@ function AdminLoginInner() {
           <h1 className="mt-5 font-display text-5xl font-semibold leading-tight">Run the whole marketplace from one place.</h1>
           <p className="mt-4 text-ivory/70">Products, orders, sellers, payouts and settings — full control for the Main Admin.</p>
           <ul className="mt-8 space-y-3 text-sm text-ivory/80">
-            <li className="flex items-center gap-3"><CreditCard className="h-5 w-5 shrink-0 text-brass" /> Online Payment — card checkout, percent deducted on sale</li>
+            <li className="flex items-center gap-3"><CreditCard className="h-5 w-5 shrink-0 text-brass" /> Cash on delivery · payment due at delivery</li>
             <li className="flex items-center gap-3"><Store className="h-5 w-5 shrink-0 text-brass" /> Approve, suspend or delete seller shops</li>
             <li className="flex items-center gap-3"><Truck className="h-5 w-5 shrink-0 text-brass" /> Nationwide delivery across Pakistan</li>
           </ul>
@@ -892,15 +892,15 @@ export function AdminOrdersPage() {
       cancelReason: order.cancelReason || '',
     });
   };
-  const save = (order) => {
+  const save = async (order) => {
     const patch = {
       status: draft.status,
       estimatedDeliveryDays: draft.estimatedDeliveryDays === '' ? null : Number(draft.estimatedDeliveryDays),
       customerMessage: draft.customerMessage.trim(),
     };
+    if (draft.status === 'Delivered' && draft.collected) patch.paymentStatus = 'Paid';
     if (draft.status === 'Cancelled') patch.cancelReason = draft.cancelReason || 'Other';
-    updateOrder(order.orderNumber, patch);
-    setOpen(null);
+    if (await updateOrder(order.orderNumber, patch)) setOpen(null);
   };
 
   return (
@@ -998,6 +998,13 @@ export function AdminOrdersPage() {
                                   </button>
                                 ))}
                               </div>
+                              {draft.status === 'Delivered' && o.payment === 'Cash on delivery' && o.paymentStatus === 'Pending' && (
+                                <label className="mt-4 flex items-center gap-2 text-sm font-semibold">
+                                  <input type="checkbox" checked={Boolean(draft.collected)}
+                                    onChange={e => setDraft({ ...draft, collected: e.target.checked })} />
+                                  I verified cash collection of {formatPKR(o.total)}
+                                </label>
+                              )}
                               {draft.status === 'Cancelled' && o.status !== 'Cancelled' && o.status !== 'Delivered' && (
                                 <div className="mt-3">
                                   <label className="label" htmlFor={`cancel-reason-${o.orderNumber}`}>Reason for cancellation</label>
@@ -1307,10 +1314,9 @@ export function AdminSettingsPage() {
               <CreditCard className="h-5 w-5" />
             </span>
             <span className="min-w-0">
-              <span className="block font-semibold">Card payment <span className="ml-1 rounded-full bg-brass px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-deep">Test mode</span></span>
+              <span className="block font-semibold">Cash on delivery <span className="ml-1 rounded-full bg-brass px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-deep">COD</span></span>
               <span className="mt-0.5 block text-sm text-ivory/70">
-                Online payment only — buyers pay by debit or credit card at checkout. Sale proceeds are held by the
-                platform first; the seller&apos;s chosen percent is deducted and the balance is paid out on schedule.
+                Buyers pay cash on delivery. Confirm collection before recording payment.
               </span>
             </span>
           </div>
@@ -1366,7 +1372,7 @@ export function AdminSettingsPage() {
               </p>
               <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-brass">
                 <CreditCard className="h-4 w-4 shrink-0" />
-                Card payment (test mode) · Minimum {form.minPromoPercent ?? 3}% · Payout {payoutScheduleLabel(form.payoutSchedule || 'weekly')}
+                Cash on delivery · Minimum {form.minPromoPercent ?? 3}% · Payout {payoutScheduleLabel(form.payoutSchedule || 'weekly')}
               </p>
             </div>
           </div>
@@ -1680,8 +1686,8 @@ export function AdminPaymentMethodPage() {
       <div className="grid gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard icon={Landmark} label="Merchant account" value="Not connected"
           sub="Details can be saved now; the gateway will be connected later" alert />
-        <StatCard icon={CreditCard} label="Card payment" value="Test mode"
-          sub="Buyers can place test orders; no real card charge is taken" />
+        <StatCard icon={CreditCard} label="Checkout" value="COD"
+          sub="Cash is collected on delivery" />
         <StatCard icon={ShieldCheck} label="Saved account" value={maskedAccount}
           sub={saved.bankName || 'No bank account saved yet'} />
       </div>
@@ -1740,11 +1746,9 @@ export function AdminPaymentMethodPage() {
             <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ivory/10 text-brass">
               <CreditCard className="h-5 w-5" />
             </span>
-            <h2 className="mt-4 font-display text-2xl font-semibold">Card payment — Test mode</h2>
+            <h2 className="mt-4 font-display text-2xl font-semibold">Cash on delivery</h2>
             <p className="mt-2 text-sm leading-6 text-ivory/75">
-              The merchant account is not connected yet. These details are saved for setup, and the payment
-              gateway will be connected later. Until then, checkout stays in card test mode and no real
-              payment is taken.
+              Checkout uses cash on delivery. Saved merchant details do not activate online payments.
             </p>
             <span className="mt-4 inline-flex rounded-full bg-brass px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-deep">
               Gateway not connected
