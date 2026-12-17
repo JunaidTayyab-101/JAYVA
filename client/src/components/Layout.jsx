@@ -332,7 +332,7 @@ export function Footer() {
         <div className="text-left">
           <Logo light big />
           <p className="mt-5 max-w-sm text-sm leading-relaxed text-ivory/70">
-            JAYVA is a premium marketplace for Pakistan — electronics, fashion, home, beauty, sports and more, quality-checked and delivered to your door, paid securely online.
+            JAYVA is a premium marketplace for Pakistan — electronics, fashion, home, beauty, sports and more, quality-checked and delivered to your door. Pay in cash when your order arrives.
           </p>
         </div>
         <nav aria-label="Shop">
