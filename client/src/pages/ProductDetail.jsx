@@ -125,7 +125,7 @@ export default function ProductDetail() {
               </>
             )}
           </div>
-          <p className="mt-5 leading-relaxed text-charcoal/70">{product.description}</p>
+          <p className="mt-5 leading-relaxed text-charcoal/70">{product.description?.replace(' and backed by easy returns across Pakistan', '')}</p>
 
           {product.shopSlug && (
             <Link to={`/shop/${product.shopSlug}`} className="mt-5 flex items-center gap-3 rounded-2xl bg-white p-4 shadow-card transition hover:shadow-lift">
@@ -144,7 +144,24 @@ export default function ProductDetail() {
               {sizes.map(option => <button key={option} type="button" aria-pressed={size === option}
                 onClick={() => setSize(option)} className={size === option ? 'btn-primary' : 'btn-ghost'}>{option}</button>)}
             </div>
-            <p className="mt-2 text-xs">Size availability is subject to seller confirmation.</p>
+            <details className="mt-3 rounded-xl bg-white p-3 text-sm">
+              <summary className="cursor-pointer font-semibold text-emerald">Size guide</summary>
+              <p className="my-2">{sizes[0].startsWith('EU')
+                ? 'Measure from heel to longest toe while standing. Use the longer foot.'
+                : 'Measure around the fullest part of your chest with the tape level.'}</p>
+              <table className="w-full text-left">
+                <caption className="mb-2 text-left text-xs">Approximate measurements. Fit varies by brand.</caption>
+                <thead><tr><th scope="col">Size</th><th scope="col">{sizes[0].startsWith('EU') ? 'Foot length (cm)' : 'Chest (inches)'}</th></tr></thead>
+                <tbody>{sizes.map((option, i) => (
+                  <tr key={option} className="border-t border-emerald/10">
+                    <th scope="row" className="py-1">{option}</th>
+                    <td>{option.startsWith('EU') ? [24, 24.5, 25, 26, 26.5, 27.5, 28, 29][i]
+                      : ['32–34', '35–37', '38–40', '41–43', '44–46', '47–49'][i]}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </details>
+            <p className="mt-2 text-xs">Stock covers all sizes. Confirm fit and availability with the seller.</p>
           </fieldset>}
           <div className="mt-7 flex flex-wrap items-center gap-4">
             <div className="flex items-center rounded-full border border-emerald/25 bg-white">
