@@ -77,12 +77,21 @@ export function StoreProvider({ children }) {
   const [catalogSource, setCatalogSource] = useState(isApiMode ? 'loading' : 'demo');
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [cart, setCart] = useState(() => load('cart', {})); // { slug: qty }
-  const [wishlist, setWishlist] = useState(() => load('wishlist', []));
   const [recent, setRecent] = useState(() => load('recent', []));
   const [rawOrders, setRawOrders] = useState(() => load('orders', []));
   const [returns, setReturns] = useState(() => loadReturns());
   const [deducted, setDeducted] = useState(() => load('deducted', {})); // session stock deduction
   const [user, setUser] = useState(() => load('user', null));
+  // A sign-in, logout or slow API response must never replace another list.
+  const listKey = user?.email ? 'wishlist:' + user.email.toLowerCase() : 'guestWishlist';
+  const [lists, setLists] = useState(() => ({
+    [listKey]: load(listKey, load('wishlist', []) || []),
+  }));
+  const wishlist = lists[listKey] ?? load(listKey, []);
+  const setWishlist = useCallback(items => {
+    save(listKey, items);
+    setLists(prev => ({ ...prev, [listKey]: items }));
+  }, [listKey]);
   // False only while the saved Supabase session is being restored on load,
   // so route guards wait instead of bouncing a signed-in buyer to /login.
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
@@ -194,7 +203,12 @@ export function StoreProvider({ children }) {
   }, []);
 
   useEffect(() => save('cart', cart), [cart]);
-  useEffect(() => save('wishlist', wishlist), [wishlist]);
+  useEffect(() => {
+    if (load('wishlist', null) !== null) {
+      save(listKey, wishlist);
+      save('wishlist', null);
+    }
+  }, [listKey, wishlist]);
   useEffect(() => save('recent', recent), [recent]);
   useEffect(() => save('orders', rawOrders), [rawOrders]);
   useEffect(() => { saveReturns(returns); }, [returns]);
@@ -247,7 +261,7 @@ export function StoreProvider({ children }) {
         : apiFetch('/api/wishlist', { method: 'POST', body: JSON.stringify({ slug }) });
       req.catch(() => showToast('Saved on this device. Wishlist sync failed.'));
     }
-  }, [wishlist, user?.id, showToast]);
+  }, [wishlist, user?.id, setWishlist, showToast]);
 
   const subscribeNewsletter = useCallback(async (email) => {
     const clean = String(email || '').trim().toLowerCase();
