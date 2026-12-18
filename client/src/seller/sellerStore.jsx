@@ -541,6 +541,7 @@ export function SellerProvider({ children }) {
     return result.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }, [db, apiData]);
 
+  const [payoutClock, setPayoutClock] = useState(() => Date.now());
   const earnings = useMemo(() => {
     if (apiData?.earnings) return apiData.earnings;
     // Katauti har item ke apne promoted percent se — sale par kategi.
@@ -559,7 +560,7 @@ export function SellerProvider({ children }) {
       .reduce((sum, r) => sum + Number(r.payoutAdjustment || 0), 0);
     const totalEarned = grossDelivered - commissionCharged - returnAdjustments;
     const breakdown = myOrders.map((o) => {
-      const baseInfo = payoutInfoForOrder(o, db.payouts, payoutSchedule);
+      const baseInfo = payoutInfoForOrder(o, db.payouts, payoutSchedule, payoutClock);
       const returnAdjustment = ownReturns
         .filter((r) => r.orderNumber === o.orderNumber && ['Approved', 'Refund paid'].includes(r.status))
         .reduce((sum, r) => sum + Number(r.payoutAdjustment || 0), 0);
@@ -596,7 +597,42 @@ export function SellerProvider({ children }) {
       payouts: db.payouts,
       orderBreakdown: breakdown,
     };
-  }, [myOrders, db.payouts, db.shop.slug, returns, minPromoPercent, payoutSchedule, apiData]);
+  }, [myOrders, db.payouts, db.shop.slug, returns, minPromoPercent, payoutSchedule, apiData, payoutClock]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    let timer;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || !active) return;
+      window.clearTimeout(timer);
+      setPayoutClock(Date.now());
+      if (!isApiMode) return;
+      refreshing = true;
+      try {
+        const updated = await sellerFetch('/api/seller/earnings');
+        if (active) setApiData((previous) => previous && { ...previous, earnings: updated });
+      } catch {
+        if (active) timer = window.setTimeout(refresh, 30_000);
+      } finally {
+        refreshing = false;
+      }
+    };
+    const nextDue = (earnings.orderBreakdown || []).reduce((next, order) => {
+      const due = order.payoutDueDate && Date.parse(order.payoutDueDate);
+      return order.payoutStatus === 'Pending' && due ? Math.min(next, due) : next;
+    }, Infinity);
+    if (Number.isFinite(nextDue)) {
+      timer = window.setTimeout(refresh, Math.max(nextDue - Date.now() + 250, 5_000));
+    }
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [earnings.orderBreakdown, sellerFetch, session]);
 
   const stats = useMemo(() => {
     if (apiData?.stats?.stats) return { ...apiData.stats.stats, salesLast14Days: apiData.stats.salesLast14Days || [], topProducts: apiData.stats.topProducts || [] };

@@ -236,7 +236,7 @@ function MobileDrawer({ open, onClose }) {
                 </span>
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
                 {item.badge != null && (
-                  <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-bold ${item.badge > 0 ? 'bg-terracotta text-white' : 'bg-sage text-emerald'}`}>{item.badge}</span>
+                  <span className={`count-badge h-5 min-w-5 leading-none rounded-full px-1.5 text-[11px] font-bold ${item.badge > 0 ? 'bg-terracotta text-white' : 'bg-sage text-emerald'}`}>{item.badge}</span>
                 )}
                 <ChevronRight className="h-4 w-4 shrink-0 text-charcoal/30 transition group-hover:translate-x-0.5 group-hover:text-brass" />
               </Link>
@@ -285,7 +285,7 @@ export function Header() {
   const location = useLocation();
   useEffect(() => { setMenuOpen(false); }, [location.pathname, location.search]);
   const iconBtn = 'relative grid h-10 w-10 shrink-0 sm:h-11 sm:w-11 place-items-center rounded-full text-emerald transition hover:bg-sage';
-  const badge = 'absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-terracotta px-1 text-[11px] font-bold text-white';
+  const badge = 'absolute -right-0.5 -top-0.5 count-badge h-5 min-w-5 leading-none rounded-full bg-terracotta px-1 text-[11px] font-bold text-white';
   return (
     <header className="sticky top-0 z-40">
       <div className="bg-emerald text-ivory">
@@ -421,7 +421,7 @@ export function MobileNav() {
         <NavLink to="/categories" className={({ isActive }) => (isActive ? active : item)}><LayoutGrid className="h-5 w-5" />Categories</NavLink>
         <NavLink to="/cart" className={({ isActive }) => `relative ${isActive ? active : item}`}>
           <ShoppingBag className="h-5 w-5" />Cart
-          {cartCount > 0 && <span className="absolute right-1/2 top-1 translate-x-5 rounded-full bg-terracotta px-1.5 text-[10px] font-bold text-white">{cartCount}</span>}
+          {cartCount > 0 && <span className="absolute right-1/2 top-1 translate-x-5 count-badge rounded-full bg-terracotta px-1.5 text-[10px] font-bold text-white">{cartCount}</span>}
         </NavLink>
         <NavLink to={user ? '/account' : '/join'} className={({ isActive }) => (isActive ? active : item)}><User className="h-5 w-5" />Account</NavLink>
       </div>

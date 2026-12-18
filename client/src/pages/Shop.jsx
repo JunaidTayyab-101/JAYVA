@@ -158,7 +158,7 @@ function FilterPanel({ f }) {
       <div className="flex items-center justify-between gap-2">
         <p className="flex min-w-0 items-center gap-2 font-display text-lg font-semibold text-emerald">
           <SlidersHorizontal className="h-5 w-5 text-brass" /> Filters
-          {active > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-terracotta px-1.5 text-[11px] font-bold text-white">{active}</span>}
+          {active > 0 && <span className="count-badge h-5 min-w-5 leading-none rounded-full bg-terracotta px-1.5 text-[11px] font-bold text-white">{active}</span>}
         </p>
         <p className="shrink-0 text-xs font-medium text-charcoal/55"><strong className="text-emerald">{f.results.length}</strong> results</p>
       </div>
@@ -273,7 +273,7 @@ export function ProductsPage() {
             <button onClick={() => setDrawer(true)} className="btn-ghost relative !px-4 !py-2.5 lg:hidden">
               <SlidersHorizontal className="h-4 w-4" /> Filters
               {activeFilterCount(f) > 0 && (
-                <span className="grid h-5 min-w-5 place-items-center rounded-full bg-terracotta px-1.5 text-[11px] font-bold text-white">{activeFilterCount(f)}</span>
+                <span className="count-badge h-5 min-w-5 leading-none rounded-full bg-terracotta px-1.5 text-[11px] font-bold text-white">{activeFilterCount(f)}</span>
               )}
             </button>
             <p className="text-sm text-charcoal/65"><strong className="text-emerald">{f.results.length}</strong> product{f.results.length === 1 ? '' : 's'} found</p>

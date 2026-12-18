@@ -63,11 +63,13 @@ export function payoutInfoForOrder(order, payouts, schedule, now = Date.now()) {
   const paid = (payouts || []).find(
     (pay) => pay.status === 'Paid' && (pay.orderNumbers || []).includes(order.orderNumber),
   );
-  const deliveredAt = order.deliveredAt
-    || order.items?.find((i) => i.deliveredAt)?.deliveredAt
-    || (order.itemStatus === 'Delivered' ? order.date : null);
-  const dueDate = deliveredAt
-    ? new Date(new Date(deliveredAt).getTime() + payoutScheduleDays(schedule) * 86400000).toISOString()
+  // Prefer this seller's delivery over the overall order timestamp.
+  const deliveredAt = order.itemStatus === 'Delivered'
+    ? order.items?.find((i) => i.deliveredAt)?.deliveredAt || order.deliveredAt || order.date
+    : null;
+  const deliveryTime = deliveredAt ? Date.parse(deliveredAt) : NaN;
+  const dueDate = Number.isFinite(deliveryTime)
+    ? new Date(deliveryTime + payoutScheduleDays(schedule) * 86400000).toISOString()
     : null;
   let payoutStatus = 'Pending';
   if (paid) payoutStatus = 'Paid';

@@ -1592,7 +1592,11 @@ function sellerOrdersFor(orders, shop) {
       ...order,
       items,
       itemsTotal,
-      itemStatus: items[0].itemStatus || order.status,
+      itemStatus: items.every((item) => item.itemStatus === 'Cancelled')
+        ? 'Cancelled'
+        : order.status === 'Delivered'
+          ? 'Delivered'
+          : items[0].itemStatus || order.status,
     });
   }
   return result;
@@ -1624,10 +1628,13 @@ function payoutInfoForOrder(order, payouts, schedule, now = Date.now(), returns 
     .reduce((sum, r) => sum + Number(r.payoutAdjustment || 0), 0);
   const net = order.itemsTotal - commission - returnAdjustment;
   const paid = payouts.find((pay) => pay.status === 'Paid' && (pay.orderNumbers || []).includes(order.orderNumber));
-  const deliveredAt = order.deliveredAt || order.items?.find((i) => i.deliveredAt)?.deliveredAt
-    || (order.itemStatus === 'Delivered' ? order.date : null);
-  const dueDate = deliveredAt
-    ? new Date(new Date(deliveredAt).getTime() + payoutScheduleDays(schedule) * day).toISOString()
+  // Prefer this seller's delivery over the overall order timestamp.
+  const deliveredAt = order.itemStatus === 'Delivered'
+    ? order.items?.find((i) => i.deliveredAt)?.deliveredAt || order.deliveredAt || order.date
+    : null;
+  const deliveryTime = deliveredAt ? Date.parse(deliveredAt) : NaN;
+  const dueDate = Number.isFinite(deliveryTime)
+    ? new Date(deliveryTime + payoutScheduleDays(schedule) * 86400000).toISOString()
     : null;
   let payoutStatus = 'Pending';
   if (paid) payoutStatus = 'Paid';
@@ -2194,6 +2201,7 @@ app.get('/api/seller/earnings', requireSeller, wrap(async (req, res) => {
     fetchOrders(req), fetchSettings(req), fetchSellerPayouts(req, req.shop), fetchReturns(req),
   ]);
   const ownReturns = returns.filter((r) => r.shopSlug === req.shop.slug || (req.shop.id && r.shopId === req.shop.id));
+  res.set('Cache-Control', 'private, no-store');
   res.json(earningsFor(sellerOrdersFor(orders, req.shop), payouts, settings.minPromoPercent ?? 3, settings.payoutSchedule || 'weekly', ownReturns));
 }));
 

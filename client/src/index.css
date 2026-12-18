@@ -36,6 +36,9 @@ dl dd, dl dt { overflow-wrap: anywhere; }
   content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
   height: 1.25rem; width: 3px; border-radius: 0 999px 999px 0; background: #C6A15B;
 }
+.count-badge, .premium-count {
+  @apply inline-flex shrink-0 items-center justify-center;
+}
 .premium-count {
   @apply shrink-0 rounded-full bg-ivory px-2 py-0.5 text-[11px] font-bold text-charcoal/50 ring-1 ring-emerald/10;
 }

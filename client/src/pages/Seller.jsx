@@ -495,10 +495,10 @@ function SellerSidebarContent({ onClose }) {
                 <item.icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-brass' : ''}`} />
                 <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
                 {item.label === 'Orders' && stats.pendingOrders > 0 && (
-                  <span className="shrink-0 whitespace-nowrap rounded-full bg-terracotta px-2 py-0.5 text-[11px] font-bold text-white">{stats.pendingOrders}</span>
+                  <span className="count-badge whitespace-nowrap rounded-full bg-terracotta px-2 py-0.5 text-[11px] font-bold text-white">{stats.pendingOrders}</span>
                 )}
                 {item.label === 'Returns' && returns.filter((r) => r.status === 'Pending').length > 0 && (
-                  <span className="shrink-0 whitespace-nowrap rounded-full bg-terracotta px-2 py-0.5 text-[11px] font-bold text-white">{returns.filter((r) => r.status === 'Pending').length}</span>
+                  <span className="count-badge whitespace-nowrap rounded-full bg-terracotta px-2 py-0.5 text-[11px] font-bold text-white">{returns.filter((r) => r.status === 'Pending').length}</span>
                 )}
               </>
             )}
@@ -655,7 +655,7 @@ export function SellerDashboardPage() {
         <StatCard icon={BarChart3} label="Product views — today" value={(stats.shopVisitors?.productViews?.today || 0).toLocaleString('en-PK')}
           sub={`Last 7 days: ${(stats.shopVisitors?.productViews?.last7Days || 0).toLocaleString('en-PK')} · Total: ${(stats.shopVisitors?.productViews?.total || 0).toLocaleString('en-PK')}`} />
         <StatCard icon={Banknote} label="Earnings available" value={formatPKR(earnings.available)} sub="Ready for payout" />
-        <StatCard icon={Timer} label="Pending earnings" value={formatPKR(earnings.pending)} sub="Orders in progress" />
+        <StatCard icon={Timer} label="Pending earnings" value={formatPKR(earnings.pending)} sub="Awaiting delivery or payout date" />
         <StatCard icon={AlertTriangle} label="Low stock" value={stats.lowStock.length} sub="5 or fewer left" alert={stats.lowStock.length > 0} />
       </div>
 
@@ -1346,6 +1346,34 @@ export function SellerReturnsPage() {
 
 /* ================= Seller earnings ================= */
 
+const payoutDateFormat = new Intl.DateTimeFormat('en-PK', {
+  day: 'numeric', month: 'short', year: 'numeric',
+  hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Karachi',
+});
+
+function PayoutTiming({ order, days }) {
+  if (order.payoutStatus === 'Paid') {
+    return order.paidAt
+      ? <time dateTime={order.paidAt}>Paid {payoutDateFormat.format(new Date(order.paidAt))} PKT</time>
+      : 'Paid';
+  }
+  if (order.itemStatus === 'Cancelled') return 'Cancelled';
+  if (!order.payoutDueDate) {
+    return order.itemStatus === 'Delivered' ? 'Awaiting delivery timestamp' : 'Payout date is set after delivery';
+  }
+  return (
+    <>
+      <time dateTime={order.payoutDueDate} className="font-semibold text-emerald">
+        {order.payoutStatus === 'Pending' ? 'Available on ' : 'Available since '}
+        {payoutDateFormat.format(new Date(order.payoutDueDate))} PKT
+      </time>
+      {order.payoutStatus === 'Pending' && (
+        <span className="mt-1 block text-xs">Released {days} {days === 1 ? 'day' : 'days'} after delivery.</span>
+      )}
+    </>
+  );
+}
+
 export function SellerEarningsPage() {
   const { earnings, db, savePayoutMethod } = useSeller();
   const [method, setMethod] = useState(() => ({ ...db.payoutMethod }));
@@ -1356,7 +1384,7 @@ export function SellerEarningsPage() {
       <PageHead title="Earnings" sub={`Payout schedule: ${earnings.payoutScheduleLabel || 'Weekly (7 days after delivery)'}.`} />
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard icon={Banknote} label="Available" value={formatPKR(earnings.available)} sub="Due date reached — payout ready" />
-        <StatCard icon={Timer} label="Pending" value={formatPKR(earnings.pending)} sub="Due date not reached yet" />
+        <StatCard icon={Timer} label="Pending" value={formatPKR(earnings.pending)} sub="Awaiting delivery or payout date" />
         <StatCard icon={Banknote} label="Total earned" value={formatPKR(earnings.totalEarned)} sub="Delivered, after deduction" />
         <StatCard icon={CheckCircle2} label="Paid out" value={formatPKR(earnings.paidOut)} sub="Sent to you so far" />
       </div>
@@ -1396,7 +1424,14 @@ export function SellerEarningsPage() {
             <tbody>
               {(earnings.orderBreakdown || []).map((o) => (
                 <tr key={o.orderNumber} className="border-b border-charcoal/5 last:border-0 hover:bg-ivory/60">
-                  <td className="px-6 py-3.5 font-semibold text-emerald">{o.orderNumber}</td>
+                  <td className="px-6 py-3.5 font-semibold text-emerald">
+                    {o.orderNumber}
+                    {o.payoutStatus === 'Pending' && (
+                      <div className="mt-2 max-w-48 text-xs font-normal text-charcoal/70 md:hidden">
+                        <PayoutTiming order={o} days={earnings.payoutScheduleDays ?? 7} />
+                      </div>
+                    )}
+                  </td>
                   <td className="px-4 py-3.5 text-charcoal/70">{o.items.map((i) => `${i.name} (${i.promoPercent}%)`).join(', ')}</td>
                   <td className="px-4 py-3.5">{formatPKR(o.itemsTotal)}</td>
                   <td className="px-4 py-3.5 font-semibold text-terracotta">
@@ -1407,11 +1442,7 @@ export function SellerEarningsPage() {
                   </td>
                   <td className="px-4 py-3.5 font-semibold text-emerald">{formatPKR(o.net)}</td>
                   <td className="px-4 py-3.5 text-charcoal/60">
-                    {o.payoutStatus === 'Paid' && o.paidAt
-                      ? `Paid ${new Date(o.paidAt).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' })}`
-                      : o.payoutDueDate
-                        ? new Date(o.payoutDueDate).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' })
-                        : 'After delivery'}
+                    <PayoutTiming order={o} days={earnings.payoutScheduleDays ?? 7} />
                   </td>
                   <td className="px-6 py-3.5"><span className={statusBadge(o.payoutStatus)}>{o.payoutStatus}</span></td>
                 </tr>
