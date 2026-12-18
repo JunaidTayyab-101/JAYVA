@@ -1307,6 +1307,33 @@ const MAIN_ADMIN_PROTECTED = {
   code: 'MAIN_ADMIN_PROTECTED',
 };
 
+app.post('/api/admin/access', requireAdmin, wrap(async (req, res) => {
+  if (!requireMainAdmin(req, res)) return;
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Enter the email address of an existing JAYVA account.' });
+  }
+  if (!isConfigured) {
+    const target = demoCustomers.find(customer => customer.email?.toLowerCase() === email);
+    if (!target) return res.status(404).json({ error: 'No JAYVA account uses that email. Ask them to create an account first.' });
+    const alreadyAdmin = target.role === 'admin';
+    target.role = 'admin';
+    return res.json({ customer: { ...target }, alreadyAdmin });
+  }
+  const db = clientFor(req);
+  const { data: targets, error: lookupError } = await db.from('profiles')
+    .select('id,email,name,role').eq('email', email).limit(2);
+  if (lookupError) return res.status(500).json({ error: 'Could not look up that account. Try again.' });
+  if (!targets.length) return res.status(404).json({ error: 'No JAYVA account uses that email. Ask them to create an account first.' });
+  if (targets.length !== 1) return res.status(409).json({ error: 'More than one profile matches that email. No role was changed.' });
+  const target = targets[0];
+  if (target.role === 'admin') return res.json({ customer: target, alreadyAdmin: true });
+  const { data: customer, error } = await db.from('profiles').update({ role: 'admin' })
+    .eq('id', target.id).eq('email', email).select('id,email,name,role').maybeSingle();
+  if (error || customer?.role !== 'admin') return res.status(409).json({ error: 'Admin access could not be confirmed. Refresh and try again.' });
+  res.json({ customer, alreadyAdmin: false });
+}));
+
 app.put('/api/admin/customers/:id', requireAdmin, wrap(async (req, res) => {
   if (!requireMainAdmin(req, res)) return undefined;
   const wanted = String(req.body?.role || '').trim().toLowerCase();

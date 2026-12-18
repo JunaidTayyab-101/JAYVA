@@ -277,6 +277,7 @@ export function AdminProvider({ children }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (isSupabaseConfigured) {
       const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+      if (error?.code === 'email_not_confirmed') throw new Error('Verify your JAYVA email address before signing in.');
       if (error || !data.session) throw new Error('Invalid admin email or password.');
       const { data: profile } = await supabase.from('profiles').select('role,name,email').eq('id', data.user.id).maybeSingle();
       if (profile?.role !== 'admin') {
@@ -434,7 +435,7 @@ export function AdminProvider({ children }) {
   // Admin management: ONLY the Main Admin can make/remove Admins or delete
   // accounts, and the Main Admin account itself can never be deleted or
   // demoted — enforced here, in the API and in the database trigger.
-  const setCustomerRole = useCallback((customer, role) => {
+  const setCustomerRole = useCallback(async (customer, role) => {
     if (!session?.isMainAdmin && !isMainAdminEmail(session?.email)) {
       showToast('Only the Main Admin can manage Admin accounts.');
       return false;
@@ -443,16 +444,41 @@ export function AdminProvider({ children }) {
       showToast('The Main Admin account is protected and cannot be demoted.');
       return false;
     }
+    let result;
+    try {
+      result = isApiMode ? await adminFetch(`/api/admin/customers/${encodeURIComponent(customer.id)}`, {
+        method: 'PUT', body: JSON.stringify({ role }),
+      }) : null;
+    } catch (error) {
+      showToast(error.message);
+      return false;
+    }
     setDb((prev) => ({
       ...prev,
       customers: prev.customers.map((c) => (c.id === customer.id
-        ? { ...c, role: role === 'admin' ? 'admin' : (c.role === 'seller' ? 'seller' : 'customer') }
+        ? { ...c, ...result?.customer, role: result?.customer?.role ?? (role === 'admin' ? 'admin' : (c.role === 'seller' ? 'seller' : 'customer')) }
         : c)),
     }));
-    sync(`/api/admin/customers/${customer.id}`, 'PUT', { role });
     showToast(role === 'admin' ? `${customer.name} is now an Admin.` : `Admin access removed from ${customer.name}.`);
     return true;
-  }, [session, sync, showToast]);
+  }, [session, adminFetch, showToast]);
+
+  const grantAdminByEmail = useCallback(async (email) => {
+    if (!session?.isMainAdmin && !isMainAdminEmail(session?.email)) {
+      throw new Error('Only the Main Admin can grant access.');
+    }
+    if (!isApiMode) {
+      const customer = db.customers.find(item => item.email?.toLowerCase() === email);
+      if (!customer) throw new Error('No JAYVA account uses that email.');
+      if (customer.role !== 'admin') await setCustomerRole(customer, 'admin');
+      return { alreadyAdmin: customer.role === 'admin' };
+    }
+    const result = await adminFetch('/api/admin/access', { method: 'POST', body: JSON.stringify({ email }) });
+    if (result.customer?.role !== 'admin') throw new Error('Admin access could not be confirmed.');
+    setDb(prev => ({ ...prev, customers: prev.customers.map(customer =>
+      customer.id === result.customer.id ? { ...customer, ...result.customer } : customer) }));
+    return result;
+  }, [adminFetch, db.customers, session, setCustomerRole]);
 
   const deleteCustomer = useCallback((customer) => {
     if (!session?.isMainAdmin && !isMainAdminEmail(session?.email)) {
@@ -776,7 +802,7 @@ export function AdminProvider({ children }) {
     login, demoLogin, logout,
     saveProduct, deleteProduct, saveCategory, deleteCategory,
     updateOrder, saveSettings, savePaymentMethod, setShopStatus, deleteShop, payoutSellers, markSellerPaid,
-    setCustomerRole, deleteCustomer,
+    setCustomerRole, grantAdminByEmail, deleteCustomer,
     isDemoMode: !isSupabaseConfigured,
   };
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

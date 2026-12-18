@@ -1143,11 +1143,34 @@ export function AdminReturnsPage() {
 /* ================= Customers ================= */
 
 export function AdminCustomersPage() {
-  const { stats, session, setCustomerRole, deleteCustomer } = useAdmin();
+  const { stats, session, setCustomerRole, grantAdminByEmail, deleteCustomer } = useAdmin();
   const [q, setQ] = useState('');
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantBusy, setGrantBusy] = useState(false);
+  const [grantMessage, setGrantMessage] = useState(null);
   const iAmMainAdmin = Boolean(session?.isMainAdmin) || isMainAdminEmail(session?.email);
   const list = (stats.customers || []).filter((c) => !q
     || `${c.name} ${c.email} ${c.city || ''}`.toLowerCase().includes(q.toLowerCase()));
+
+  const submitGrant = async (event) => {
+    event.preventDefault();
+    if (!iAmMainAdmin || grantBusy) return;
+    const email = grantEmail.trim().toLowerCase();
+    setGrantBusy(true);
+    setGrantMessage(null);
+    try {
+      const result = await grantAdminByEmail(email);
+      setGrantMessage({ text: result.alreadyAdmin
+        ? `${email} already has Admin access.`
+        : `Admin access granted to ${email}. They can sign in with their existing JAYVA password after verifying their email.` });
+      setGrantEmail('');
+      setQ(email);
+    } catch (error) {
+      setGrantMessage({ error: true, text: error.message || 'Could not grant Admin access.' });
+    } finally {
+      setGrantBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -1155,6 +1178,21 @@ export function AdminCustomersPage() {
         title="Customers"
         sub={`${stats.totalCustomers} customers · Only the Main Admin can make or remove Admins`}
       />
+      {iAmMainAdmin && (
+        <section className="rounded-xl border border-emerald/15 bg-white p-4 text-left shadow-card sm:p-5">
+          <h2 className="font-display text-2xl font-semibold text-emerald">Grant Admin access</h2>
+          <p className="mt-1 text-sm text-charcoal/75">Enter the email of an existing JAYVA account. Admins can manage the marketplace.</p>
+          <form className="mt-3 flex max-w-xl flex-col items-start gap-2 sm:flex-row sm:items-end" onSubmit={submitGrant}>
+            <div className="w-full min-w-0">
+              <label className="label" htmlFor="grant-admin-email">Account email</label>
+              <input className="input" type="email" id="grant-admin-email" autoComplete="off" required maxLength={254}
+                value={grantEmail} onChange={event => setGrantEmail(event.target.value)} />
+            </div>
+            <button type="submit" className="btn-primary shrink-0" disabled={grantBusy}>{grantBusy ? 'Granting…' : 'Grant access'}</button>
+          </form>
+          {grantMessage && <p role={grantMessage.error ? 'alert' : 'status'} className={`mt-3 break-words text-sm ${grantMessage.error ? 'text-rust' : 'text-emerald'}`}>{grantMessage.text}</p>}
+        </section>
+      )}
       <div className="relative min-w-56 max-w-sm">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, email or city…" className="input !pl-11" aria-label="Search customers" />
