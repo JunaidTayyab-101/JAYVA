@@ -1,25 +1,48 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
-import Layout from './components/Layout.jsx';
+import Layout, { Toast } from './components/Layout.jsx';
 import Home from './pages/Home.jsx';
 import { CategoriesPage, ProductsPage, SearchPage } from './pages/Shop.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import AccountTypePage from './pages/Join.jsx';
 import { CartPage, CheckoutPage, OrderConfirmationPage } from './pages/CartCheckout.jsx';
-import {
-  AccountLayout, DashboardPage, ForgotPasswordPage, LoginPage,
-  MyOrdersPage, MyReturnsPage, OrderDetailsPage, ProfilePage, RegisterPage, WishlistPage,
-} from './pages/Account.jsx';
-import {
-  AdminCategoriesPage, AdminCustomersPage, AdminDashboardPage, AdminLayout,
-  AdminLoginPage, AdminOrdersPage, AdminPaymentMethodPage, AdminPayoutsPage, AdminProductsPage, AdminReturnsPage, AdminSettingsPage, AdminShopsPage,
-} from './pages/Admin.jsx';
 import { trackVisit } from './lib/api.js';
-import {
-  PublicShopPage, SellLandingPage, SellerDashboardPage, SellerEarningsPage,
-  SellerLayout, SellerLoginPage, SellerOrdersPage, SellerProductsPage,
-  SellerRegisterPage, SellerReturnsPage, SellerSettingsPage,
-} from './pages/Seller.jsx';
+
+const page = (load, name) => lazy(async () => ({ default: (await load())[name] }));
+const AccountLayout = page(() => import('./pages/Account.jsx'), 'AccountLayout');
+const DashboardPage = page(() => import('./pages/Account.jsx'), 'DashboardPage');
+const ForgotPasswordPage = page(() => import('./pages/Account.jsx'), 'ForgotPasswordPage');
+const LoginPage = page(() => import('./pages/Account.jsx'), 'LoginPage');
+const MyOrdersPage = page(() => import('./pages/Account.jsx'), 'MyOrdersPage');
+const MyReturnsPage = page(() => import('./pages/Account.jsx'), 'MyReturnsPage');
+const OrderDetailsPage = page(() => import('./pages/Account.jsx'), 'OrderDetailsPage');
+const ProfilePage = page(() => import('./pages/Account.jsx'), 'ProfilePage');
+const RegisterPage = page(() => import('./pages/Account.jsx'), 'RegisterPage');
+const ResetPasswordPage = page(() => import('./pages/Account.jsx'), 'ResetPasswordPage');
+const WishlistPage = page(() => import('./pages/Account.jsx'), 'WishlistPage');
+const AdminCategoriesPage = page(() => import('./pages/Admin.jsx'), 'AdminCategoriesPage');
+const AdminCustomersPage = page(() => import('./pages/Admin.jsx'), 'AdminCustomersPage');
+const AdminDashboardPage = page(() => import('./pages/Admin.jsx'), 'AdminDashboardPage');
+const AdminLayout = page(() => import('./pages/Admin.jsx'), 'AdminLayout');
+const AdminLoginPage = page(() => import('./pages/Admin.jsx'), 'AdminLoginPage');
+const AdminOrdersPage = page(() => import('./pages/Admin.jsx'), 'AdminOrdersPage');
+const AdminPaymentMethodPage = page(() => import('./pages/Admin.jsx'), 'AdminPaymentMethodPage');
+const AdminPayoutsPage = page(() => import('./pages/Admin.jsx'), 'AdminPayoutsPage');
+const AdminProductsPage = page(() => import('./pages/Admin.jsx'), 'AdminProductsPage');
+const AdminReturnsPage = page(() => import('./pages/Admin.jsx'), 'AdminReturnsPage');
+const AdminSettingsPage = page(() => import('./pages/Admin.jsx'), 'AdminSettingsPage');
+const AdminShopsPage = page(() => import('./pages/Admin.jsx'), 'AdminShopsPage');
+const PublicShopPage = page(() => import('./pages/Seller.jsx'), 'PublicShopPage');
+const SellLandingPage = page(() => import('./pages/Seller.jsx'), 'SellLandingPage');
+const SellerDashboardPage = page(() => import('./pages/Seller.jsx'), 'SellerDashboardPage');
+const SellerEarningsPage = page(() => import('./pages/Seller.jsx'), 'SellerEarningsPage');
+const SellerLayout = page(() => import('./pages/Seller.jsx'), 'SellerLayout');
+const SellerLoginPage = page(() => import('./pages/Seller.jsx'), 'SellerLoginPage');
+const SellerOrdersPage = page(() => import('./pages/Seller.jsx'), 'SellerOrdersPage');
+const SellerProductsPage = page(() => import('./pages/Seller.jsx'), 'SellerProductsPage');
+const SellerRegisterPage = page(() => import('./pages/Seller.jsx'), 'SellerRegisterPage');
+const SellerReturnsPage = page(() => import('./pages/Seller.jsx'), 'SellerReturnsPage');
+const SellerSettingsPage = page(() => import('./pages/Seller.jsx'), 'SellerSettingsPage');
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -46,6 +69,8 @@ export default function App() {
   return (
     <>
       <ScrollToTop />
+      <Toast />
+      <Suspense fallback={<p className="mx-auto max-w-5xl px-4 py-10 text-sm text-emerald" role="status">Loading page…</p>}>
       <Routes>
         <Route path="admin/login" element={<AdminLoginPage />} />
         <Route path="admin" element={<AdminLayout />}>
@@ -72,6 +97,10 @@ export default function App() {
           <Route path="earnings" element={<SellerEarningsPage />} />
           <Route path="settings" element={<SellerSettingsPage />} />
         </Route>
+        <Route path="login" element={<LoginPage />} />
+        <Route path="register" element={<RegisterPage />} />
+        <Route path="forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
         <Route element={<Layout />}>
           <Route path="sell" element={<SellLandingPage />} />
           <Route path="shop/:slug" element={<PublicShopPage />} />
@@ -83,9 +112,6 @@ export default function App() {
           <Route path="cart" element={<CartPage />} />
           <Route path="checkout" element={<CheckoutPage />} />
           <Route path="order-confirmation" element={<OrderConfirmationPage />} />
-          <Route path="login" element={<LoginPage />} />
-          <Route path="register" element={<RegisterPage />} />
-          <Route path="forgot-password" element={<ForgotPasswordPage />} />
           <Route path="account" element={<AccountLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="orders" element={<MyOrdersPage />} />
@@ -97,6 +123,7 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
+      </Suspense>
     </>
   );
 }

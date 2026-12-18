@@ -30,6 +30,18 @@ export function rankCompare(stockOf) {
   };
 }
 
+/** Organic results keep in-stock products first without using the ad rate. */
+export function organicCompare(stockOf) {
+  return (a, b) => Number(stockOf(a) <= 0) - Number(stockOf(b) <= 0)
+    || Number(Boolean(b.featured)) - Number(Boolean(a.featured))
+    || (b.reviews || 0) - (a.reviews || 0);
+}
+
+export function sponsoredProduct(products, stockOf, minimum = DEFAULT_MIN_PROMO) {
+  return products.filter((product) => stockOf(product) > 0 && promoOf(product) > Number(minimum))
+    .sort((a, b) => promoOf(b) - promoOf(a))[0];
+}
+
 export const commissionForItem = (item) => Math.round(
   item.price * item.qty * (Number(item.promoPercent ?? DEFAULT_MIN_PROMO) / 100),
 );

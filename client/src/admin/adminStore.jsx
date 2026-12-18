@@ -5,6 +5,7 @@ import { withPromo, commissionForItem, payoutInfoForOrder } from '../lib/promo.j
 import { loadReturns } from '../lib/orders.js';
 import { isApiMode } from '../lib/api.js';
 import { demoShopVisitors } from '../lib/visitors.js';
+import { observeAuthSession } from '../lib/auth-observer.js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 
 // Admin data layer.
@@ -183,34 +184,31 @@ export function AdminProvider({ children }) {
   // end the session on an explicit Sign out.
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
-    let alive = true;
-    const apply = async (authSession, event) => {
+    return observeAuthSession(supabase.auth, async (authSession, event, isCurrent) => {
       const stored = load(SESSION_KEY, null);
-      if (!authSession?.user) {
-        if (event === 'SIGNED_OUT' && stored?.mode === 'supabase') setSession(null);
-        if (alive) setAuthReady(true);
+      if (!authSession?.user || event === 'PASSWORD_RECOVERY') {
+        if (isCurrent()) setSession(null);
+        if (isCurrent()) setAuthReady(true);
         return;
       }
       const email = String(authSession.user.email || '').toLowerCase();
-      if (stored?.mode === 'supabase' && stored.email === email) {
+      if (event === 'TOKEN_REFRESHED' && stored?.mode === 'supabase' && stored.email === email) {
         if (stored.token !== authSession.access_token) setSession({ ...stored, token: authSession.access_token });
-        if (alive) setAuthReady(true);
+        if (isCurrent()) setAuthReady(true);
         return;
       }
-      if (!stored) {
+      if (isCurrent() && stored?.email !== email) setSession(null);
+      {
         // Session saved by Supabase but local Admin record missing: rebuild
         // it (Admin role verified) so Admin is not asked to log in again.
         const { data: profile } = await supabase.from('profiles').select('role,name,email').eq('id', authSession.user.id).maybeSingle();
-        if (alive && profile?.role === 'admin') {
+        if (!isCurrent()) return;
+        if (profile?.role === 'admin') {
           setSession({ email: profile.email || email, name: profile.name || 'Admin', role: 'admin', isMainAdmin: isMainAdminEmail(profile.email || email), mode: 'supabase', token: authSession.access_token });
-        }
+        } else setSession(null);
       }
-      if (alive) setAuthReady(true);
-    };
-    supabase.auth.getSession().then(({ data }) => apply(data?.session)).catch(() => { if (alive) setAuthReady(true); });
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => { apply(s, event); });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      if (isCurrent()) setAuthReady(true);
+    }, () => { setSession(null); setAuthReady(true); });
   }, []);
 
   const adminFetch = useCallback(async (path, options = {}) => {
@@ -625,13 +623,17 @@ export function AdminProvider({ children }) {
     return paymentMethod;
   }, [sync, showToast]);
 
-  const saveSettings = useCallback((patch) => {
+  const saveSettings = useCallback(async (patch) => {
     const next = patch.payoutSchedule
       ? { ...patch, payoutScheduleSetByAdmin: true } : patch;
-    setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...next } }));
-    sync('/api/admin/settings', 'PUT', patch);
+    const result = isApiMode ? await adminFetch('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }) : null;
+    setDb(prev => ({ ...prev, settings: { ...prev.settings, ...next, ...result?.settings } }));
+    window.dispatchEvent(new CustomEvent('jayva:settings-changed', { detail: { ...next, ...result?.settings } }));
     showToast('Settings saved.');
-  }, [sync, showToast]);
+  }, [adminFetch, showToast]);
 
   const stats = useMemo(() => {
     const live = db.orders.filter((o) => o.status !== 'Cancelled');

@@ -1,3 +1,5 @@
+const { validateSettings } = require('./settings-input.js');
+const { validateCheckout } = require('./order-input.js');
 const express = require('express');
 const cors = require('cors');
 const { clientFor, isConfigured } = require('./supabase');
@@ -632,7 +634,7 @@ app.get('/api/products', wrap(async (req, res) => {
   };
   list = [...list].sort(by[sort] || by.featured);
   const total = list.length;
-  res.json({ products: list.slice((page - 1) * limit, page * limit), shops: (shops || []).filter(shopVisible), total, page, limit, pages: Math.ceil(total / limit) });
+  res.json({ products: list.slice((page - 1) * limit, page * limit), shops: (shops || []).filter(shopVisible), total, page, limit, pages: Math.ceil(total / limit), source: isConfigured ? 'live' : 'demo' });
 }));
 
 app.get('/api/products/:slug', wrap(async (req, res) => {
@@ -695,23 +697,19 @@ app.post('/api/track', wrap(async (req, res) => {
 
 app.post('/api/orders', requireBuyer, wrap(async (req, res) => {
   if (!isConfigured) return res.status(503).json({ error: 'Checkout is unavailable until order storage is connected.' });
-  const { items, paymentMethod } = req.body || {};
-  if (paymentMethod !== 'cod') return res.status(400).json({ error: 'Only cash on delivery is available.' });
-  const customer = { ...req.body?.customer, email: req.buyer.email };
-  if (!customer?.name?.trim() || !customer?.phone?.trim() || !customer?.address?.trim() || !customer?.city?.trim()) {
-    return res.status(400).json({ error: 'Name, phone, address and city are required.' });
-  }
-  if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Your cart is empty.' });
-
-  if (items.some(i => !i?.slug || !Number.isSafeInteger(i.qty) || i.qty < 1)) {
-    return res.status(400).json({ error: 'Invalid order item.' });
-  }
-  const { data, error } = await clientFor(req).rpc('place_order', {
-    p_customer: customer,
-    p_items: items.map(({ slug, qty, size }) => ({ slug, qty, size })),
-    p_payment: 'Cash on delivery',
-  });
+  const { customer, items, requestId, error: validationError } = validateCheckout(req.body, req.buyer.email);
+  if (validationError) return res.status(400).json({ error: validationError });
+  const args = { p_customer: customer, p_items: items };
+  const { data, error } = requestId
+    ? await clientFor(req).rpc('place_order_once', { ...args, p_request_id: requestId })
+    : await clientFor(req).rpc('place_order', { ...args, p_payment: 'Cash on delivery' });
   if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      return res.status(503).json({ error: 'Checkout is temporarily unavailable. Your cart is saved.' });
+    }
+    if (error.message === 'CHECKOUT_REQUEST_MISMATCH') {
+      return res.status(409).json({ error: 'This checkout attempt has changed. Check My Orders before trying again.' });
+    }
     const insufficient = /INSUFFICIENT_STOCK/.test(error.message);
     return res.status(insufficient ? 409 : 400).json({ error: error.message.replace(/^INSUFFICIENT_STOCK:\d+:/, 'Not enough stock for ') });
   }
@@ -747,16 +745,7 @@ async function findBuyerOrder(req, res) {
   const orders = await buyerOrders(req);
   const mine = orders.find((o) => o.orderNumber === req.params.orderNumber);
   if (mine) return mine;
-  // Dusre buyer ka order hai to saaf 403 — order hai hi nahi to 404.
-  let exists = false;
-  if (!isConfigured) exists = demoOrders.some((o) => o.orderNumber === req.params.orderNumber);
-  else {
-    const all = await fetchOrders(req).catch(() => []);
-    exists = all.some((o) => o.orderNumber === req.params.orderNumber);
-  }
-  res.status(exists ? 403 : 404).json({
-    error: exists ? 'This order belongs to another buyer account.' : 'Order not found.',
-  });
+  res.status(404).json({ error: 'Order not found.' });
   return null;
 }
 
@@ -1063,9 +1052,13 @@ app.get('/api/admin/products', requireAdmin, wrap(async (req, res) => {
 function cleanProduct(body, existing = {}, minPromoPercent = 3) {
   const name = String(body.name ?? existing.name ?? '').trim();
   const price = Number(body.price ?? existing.price);
+  const oldPrice = Object.hasOwn(body, 'oldPrice')
+    ? (body.oldPrice === '' || body.oldPrice === null ? null : Number(body.oldPrice))
+    : (existing.oldPrice ?? null);
   const stock = body.unlimited ? Number(existing.stock || 0) : Number(body.stock ?? existing.stock ?? 0);
   if (!name) return { error: 'Product name is required.' };
   if (!Number.isFinite(price) || price < 0) return { error: 'Enter a valid price.' };
+  if (oldPrice !== null && (!Number.isFinite(oldPrice) || oldPrice < price)) return { error: 'Original price must be at least the selling price.' };
   if (!Number.isInteger(stock) || stock < 0) return { error: 'Stock must be 0 or more.' };
   const image = String(body.image ?? existing.image ?? '').trim();
   const promoPercent = Number(body.promoPercent ?? existing.promoPercent ?? minPromoPercent);
@@ -1080,7 +1073,7 @@ function cleanProduct(body, existing = {}, minPromoPercent = 3) {
       category: String(body.category ?? existing.category ?? '').trim(),
       customCategory: String(body.category ?? existing.category ?? '').trim() === 'other' ? String(body.customCategory ?? existing.customCategory ?? '').trim() : '',
       price: Math.round(price),
-      oldPrice: body.oldPrice === '' || body.oldPrice == null ? (existing.oldPrice ?? null) : Math.round(Number(body.oldPrice)),
+      oldPrice: oldPrice === null ? null : Math.round(oldPrice),
       rating: Number(body.rating ?? existing.rating ?? 0),
       reviews: Number(body.reviews ?? existing.reviews ?? 0),
       stock,
@@ -1460,18 +1453,8 @@ app.get('/api/admin/settings', requireAdmin, wrap(async (req, res) => {
 }));
 
 app.put('/api/admin/settings', requireAdmin, wrap(async (req, res) => {
-  const allowed = ['storeName', 'tagline', 'announcement', 'deliveryFee', 'freeDeliveryOver', 'contactEmail', 'contactPhone', 'minPromoPercent', 'payoutSchedule'];
-  const patch = {};
-  for (const key of allowed) if (req.body?.[key] !== undefined) patch[key] = req.body[key];
-  if (patch.deliveryFee !== undefined && Number(patch.deliveryFee) < 0) return res.status(400).json({ error: 'Delivery fee cannot be negative.' });
-  if (patch.freeDeliveryOver !== undefined && Number(patch.freeDeliveryOver) < 0) return res.status(400).json({ error: 'Free delivery threshold cannot be negative.' });
-  if (patch.minPromoPercent !== undefined && !(Number(patch.minPromoPercent) >= 0 && Number(patch.minPromoPercent) <= 100)) {
-    return res.status(400).json({ error: 'Minimum promoted percent must be between 0 and 100.' });
-  }
-  if (patch.minPromoPercent !== undefined) patch.minPromoPercent = Number(patch.minPromoPercent);
-  if (patch.payoutSchedule !== undefined && !['daily', '2days', 'weekly'].includes(patch.payoutSchedule)) {
-    return res.status(400).json({ error: 'Payout schedule must be daily, 2days or weekly.' });
-  }
+  const { patch, error: validationError } = validateSettings(req.body);
+  if (validationError) return res.status(400).json({ error: validationError });
   if (!isConfigured) {
     Object.assign(demoSettings, patch);
     return res.json({ settings: { ...demoSettings } });

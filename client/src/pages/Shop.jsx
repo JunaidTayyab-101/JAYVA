@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import { useStore, matchesSearch } from '../context/StoreContext.jsx';
+import { useStore } from '../context/StoreContext.jsx';
 import { ProductGrid, SectionHeading } from '../components/ProductCard.jsx';
+import { searchProducts } from '../lib/search.js';
 import { formatPKR } from '../lib/api.js';
-import { rankCompare } from '../lib/promo.js';
+import { organicCompare, sponsoredProduct } from '../lib/promo.js';
 
 const SORTS = [
-  ['featured', 'Top (Promoted first)'],
+  ['featured', 'Recommended'],
   ['price-asc', 'Price: Low to High'],
   ['price-desc', 'Price: High to Low'],
   ['rating', 'Top Rated'],
@@ -15,7 +16,7 @@ const SORTS = [
 ];
 
 export function useFiltered({ initialCategory = '', query = '' } = {}) {
-  const { products, stockOf } = useStore();
+  const { products, stockOf, settings } = useStore();
   const [params, setParams] = useSearchParams();
   const category = params.get('category') || initialCategory;
   const brands = params.getAll('brand');
@@ -24,6 +25,7 @@ export function useFiltered({ initialCategory = '', query = '' } = {}) {
   const sort = params.get('sort') || 'featured';
   const update = changes => {
     const next = new URLSearchParams(params);
+    if (!Object.hasOwn(changes, 'page')) next.delete('page');
     for (const [key, value] of Object.entries(changes)) {
       next.delete(key);
       for (const item of [value].flat()) if (item) next.append(key, item);
@@ -35,7 +37,8 @@ export function useFiltered({ initialCategory = '', query = '' } = {}) {
   const setMaxPrice = value => update({ max: value < 70000 ? value : null });
   const setInStockOnly = value => update({ stock: value ? '1' : null });
   const setSort = value => update({ sort: value === 'featured' ? null : value });
-  const scope = products.filter(p => (!category || p.category === category) && (!query || matchesSearch(p, query)));
+  const scoped = products.filter(product => !category || product.category === category);
+  const scope = query ? searchProducts(scoped, query) : scoped;
   const allBrands = [...new Set(scope.map(p => p.brand))].sort();
   const facet = skip => scope.filter(p =>
     (skip === 'brand' || !brands.length || brands.includes(p.brand)) &&
@@ -48,15 +51,24 @@ export function useFiltered({ initialCategory = '', query = '' } = {}) {
       'price-desc': (a, b) => b.price - a.price,
       rating: (a, b) => b.rating - a.rating,
       name: (a, b) => a.name.localeCompare(b.name),
-      // Default/search/category ranking: higher promoted percent on top,
-      // sold-out last (stock rule waisay hi).
-      featured: rankCompare(stockOf),
+      featured: query ? (a, b) => Number(stockOf(a) <= 0) - Number(stockOf(b) <= 0) : organicCompare(stockOf),
     };
     return [...list].sort(by[sort] || by.featured);
   })();
 
+  const sponsored = sort === "featured" ? sponsoredProduct(results, stockOf, settings?.minPromoPercent) : null;
+  const ordered = sponsored ? [sponsored, ...results.filter((product) => product.slug !== sponsored.slug)] : results;
+  const pageSize = 24;
+  const pageCount = Math.max(1, Math.ceil(ordered.length / pageSize));
+  const requestedPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, pageCount)) : 1;
+  const setPage = value => {
+    update({ page: value > 1 ? value : null });
+    document.getElementById('catalog-results')?.focus();
+  };
   return {
-    results, facet, allBrands, category, setCategory, brands, setBrands,
+    results: ordered, pageProducts: ordered.slice((page - 1) * pageSize, page * pageSize), page, pageCount, setPage,
+    sponsoredSlug: sponsored?.slug, facet, allBrands, category, setCategory, brands, setBrands,
     maxPrice, setMaxPrice, inStockOnly, setInStockOnly, sort, setSort,
     clear: () => update({ category: null, brand: [], max: null, stock: null, sort: null }),
   };
@@ -215,6 +227,22 @@ function FilterPanel({ f }) {
   );
 }
 
+function CatalogResults({ filters, emptyMessage }) {
+  const { page, pageCount, setPage, pageProducts, sponsoredSlug } = filters;
+  return (
+    <section id="catalog-results" tabIndex={-1} aria-label="Product results" className="scroll-mt-40">
+      <ProductGrid products={pageProducts} sponsoredSlug={sponsoredSlug} emptyMessage={emptyMessage} />
+      {pageCount > 1 && (
+        <nav aria-label="Result pages" className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm">
+          <button type="button" className="btn-ghost" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+          <span role="status">Page {page} of {pageCount}</span>
+          <button type="button" className="btn-ghost" disabled={page === pageCount} onClick={() => setPage(page + 1)}>Next</button>
+        </nav>
+      )}
+    </section>
+  );
+}
+
 export function ProductsPage() {
   const [params] = useSearchParams();
   const { categories } = useStore();
@@ -257,7 +285,7 @@ export function ProductsPage() {
               </select>
             </label>
           </div>
-          <ProductGrid products={f.results} emptyMessage="No products match these filters" />
+          <CatalogResults filters={f} emptyMessage="No products match these filters" />
         </div>
       </div>
 
@@ -332,7 +360,7 @@ export function SearchPage() {
           </select>
         </label>
       </div>
-      <ProductGrid products={f.results} emptyMessage={`Nothing found for “${q}”`} />
+      <CatalogResults filters={f} emptyMessage={`Nothing found for “${q}”`} />
       {f.results.length === 0 && (
         <div className="mt-8 text-center">
           <Link to="/products" className="btn-primary">Browse all products <ArrowRight className="h-4 w-4" /></Link>

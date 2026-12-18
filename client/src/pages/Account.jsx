@@ -8,24 +8,23 @@ import {
   CANCEL_REASONS, ORDER_STATUSES, RETURN_REASONS, STATUS_LABEL, TRACK_STEPS,
   estimatedDeliveryDate, formatDate,
 } from '../lib/orders.js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase.js';
+import { isSupabaseConfigured, recoverySession, supabase } from '../lib/supabase.js';
 import {
   SAME_PASSWORD_MESSAGE, applyLinkedResponse, clearLinkedSessions, cleanEmail,
   demoBuyerAccount, demoSellerAccount, openSellerSideFor, rememberDemoBuyerAccount,
 } from '../lib/linkedSession.js';
-import { Logo } from '../components/Layout.jsx';
 
 function AuthShell({ title, subtitle, children, footer }) {
   return (
-    <div className="mx-auto max-w-md px-4 py-14">
-      <div className="flex justify-start"><Logo /></div>
-      <div className="mt-8 rounded-[2rem] bg-white p-8 shadow-card">
+    <div className="mx-auto max-w-[28rem] px-4 py-6 sm:py-10">
+      <Link to="/" className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-emerald hover:underline"><ArrowLeft className="h-4 w-4" /> Back to store</Link>
+      <div className="rounded-2xl border border-emerald/15 bg-white p-5 shadow-card sm:p-6">
         <h1 className="font-display text-3xl font-semibold text-emerald">{title}</h1>
         <p className="mt-2 text-sm text-charcoal/65">{subtitle}</p>
         {children}
         <div className="mt-6 border-t border-charcoal/10 pt-5 text-center text-sm text-charcoal/65">{footer}</div>
       </div>
-      {!isSupabaseConfigured && (
+      {!isSupabaseConfigured && !isApiMode && (
         <p className="mt-4 rounded-2xl bg-sage px-4 py-3 text-center text-xs font-medium text-emerald">
           Demo mode — accounts are saved on this device only. Connect Supabase for real accounts.
         </p>
@@ -37,28 +36,36 @@ function AuthShell({ title, subtitle, children, footer }) {
 export function LoginPage() {
   const { user, authReady, setUser, showToast } = useStore();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const destination = params.get('next') === 'checkout' ? '/checkout' : '/account';
+  const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // Already signed in on this device: never ask for login again.
-  if (authReady && user) return <Navigate to="/account" replace />;
+  if (authReady && user && !busy) return <Navigate to={destination} replace />;
   const submit = async (e) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
-      setError('Enter a valid email and a password of at least 6 characters.');
+    const clean = cleanEmail(email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || !password) {
+      setError('Enter your email address and password.');
       return;
     }
     // Buyer and seller accounts are separate records, but the SAME email may
     // hold both — one sign-in then opens both sides (linked session).
-    const clean = cleanEmail(email);
     setBusy(true);
     try {
       if (isSupabaseConfigured) {
-        const { data, error: err } = await supabase.auth.signInWithPassword({ email, password });
+        const { data, error: err } = await supabase.auth.signInWithPassword({ email: clean, password });
         if (err) throw err;
-        const { data: profile } = await supabase.from('profiles').select('*').eq('id', data.user.id).maybeSingle();
+        const { data: profile, error: profileError } = await supabase.from('profiles').select('*').eq('id', data.user.id).maybeSingle();
+        if (profileError) {
+          await supabase.auth.signOut();
+          throw new Error('We could not load your buyer account. Please try again.');
+        }
         if (!(profile?.role === 'customer' || profile?.is_buyer)) {
           await supabase.auth.signOut();
           throw new Error('No buyer account for this email yet. Create a buyer account with the same email — one sign-in will open both.');
@@ -68,7 +75,7 @@ export function LoginPage() {
       } else if (isApiMode) {
         const res = await fetch(`${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}/api/buyer/login`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email: clean, password }),
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || 'Invalid buyer email or password.');
@@ -90,20 +97,28 @@ export function LoginPage() {
         openSellerSideFor(clean); // linked: seller dashboard without re-login
       }
       showToast('Welcome back to JAYVA.');
-      navigate('/account');
+      navigate(destination, { replace: true });
     } catch (err) {
       setError(err.message);
     } finally { setBusy(false); }
   };
   return (
-    <AuthShell title="Sign In" subtitle="Your buyer account — track orders and manage your wishlist. Same email also has a seller account? One sign-in opens both."
+    <AuthShell title="Sign In" subtitle={destination === '/checkout' ? 'Sign in to continue to checkout.' : 'Sign in to track orders and manage your wishlist.'}
       footer={<>New to JAYVA? <Link to="/join" className="font-semibold text-emerald hover:underline">Create an account — Buyer or Seller</Link><span className="mt-2 block">Seller account? <Link to="/seller/login" className="font-semibold text-emerald hover:underline">Seller Sign In</Link></span></>}>
       <form onSubmit={submit} className="mt-6 space-y-4">
-        <div><label className="label" htmlFor="li-email">Email</label><input id="li-email" name="email" autoComplete="email" type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></div>
-        <div><label className="label" htmlFor="li-pass">Password</label><input id="li-pass" name="pass" autoComplete="current-password" type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" /></div>
-        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-terracotta" role="alert">{error}</p>}
+        <div><label className="label" htmlFor="li-email">Email</label><input id="li-email" name="email" autoComplete="email" type="email" required className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></div>
+        <div>
+          <div className="flex items-baseline justify-between gap-2">
+            <label className="label" htmlFor="li-pass">Password</label>
+            <Link to="/forgot-password" className="mb-1.5 text-sm font-medium text-emerald hover:underline">Forgot password?</Link>
+          </div>
+          <div className="relative">
+            <input id="li-pass" name="pass" autoComplete="current-password" type={showPassword ? 'text' : 'password'} required className="input !pr-16" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <button type="button" aria-controls="li-pass" className="absolute inset-y-0 right-0 rounded-r-xl px-3 text-sm font-semibold text-emerald" onClick={() => setShowPassword((value) => !value)}>{showPassword ? 'Hide' : 'Show'}</button>
+          </div>
+        </div>
+        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-rust" role="alert">{error}</p>}
         <button disabled={busy} className="btn-primary w-full !py-3.5">{busy ? 'Signing in…' : 'Sign In'}</button>
-        <p className="text-right text-sm"><Link to="/forgot-password" className="font-medium text-emerald hover:underline">Forgot password?</Link></p>
       </form>
     </AuthShell>
   );
@@ -168,7 +183,7 @@ export function RegisterPage() {
         <div><label className="label" htmlFor="rg-name">Full name</label><input id="rg-name" name="name" autoComplete="name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" /></div>
         <div><label className="label" htmlFor="rg-email">Email</label><input id="rg-email" name="email" autoComplete="email" type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></div>
         <div><label className="label" htmlFor="rg-pass">Password</label><input id="rg-pass" name="pass" autoComplete="new-password" type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters" /></div>
-        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-terracotta" role="alert">{error}</p>}
+        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-rust" role="alert">{error}</p>}
         <button disabled={busy} className="btn-primary w-full !py-3.5">{busy ? 'Creating account…' : 'Create Account'}</button>
       </form>
     </AuthShell>
@@ -178,24 +193,97 @@ export function RegisterPage() {
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [params] = useSearchParams();
+  const seller = params.get('role') === 'seller';
   const submit = async (e) => {
     e.preventDefault();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setMsg('Please enter a valid email address.'); return; }
-    if (isSupabaseConfigured) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` });
-      setMsg(error ? error.message : 'Password reset link sent — please check your inbox.');
-    } else {
-      setMsg('Demo mode: no email is sent. Connect Supabase to enable password reset emails.');
+    if (!isSupabaseConfigured) {
+      setMsg('Password reset email is unavailable in this storefront configuration.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const redirectTo = new URL('/reset-password', window.location.origin);
+      if (seller) redirectTo.searchParams.set('role', 'seller');
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail(email), { redirectTo: redirectTo.href });
+      if (error) throw error;
+      setMsg('If an account exists, check your inbox for a reset link.');
+    } catch {
+      setMsg('We could not send a reset link. Please try again.');
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <AuthShell title="Forgot password" subtitle="Enter your email and we will send a reset link."
-      footer={<>Remembered it? <Link to="/login" className="font-semibold text-emerald hover:underline">Sign in</Link></>}>
+      footer={<>Remembered it? <Link to={seller ? "/seller/login" : "/login"} className="font-semibold text-emerald hover:underline">Sign in</Link></>}>
       <form onSubmit={submit} className="mt-6 space-y-4">
         <div><label className="label" htmlFor="fp-email">Email</label><input id="fp-email" name="email" autoComplete="email" type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></div>
         {msg && <p className="rounded-xl bg-sage px-4 py-3 text-sm font-medium text-emerald" role="status">{msg}</p>}
-        <button className="btn-primary w-full !py-3.5">Send Reset Link</button>
+        <button disabled={busy} className="btn-primary w-full !py-3.5">{busy ? "Sending…" : "Send reset link"}</button>
       </form>
+    </AuthShell>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [params] = useSearchParams();
+  const seller = params.get('role') === 'seller';
+  const [ready, setReady] = useState(Boolean(recoverySession()));
+  const [checking, setChecking] = useState(Boolean(supabase));
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!supabase) return undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY' || event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
+        setReady(Boolean(session && recoverySession()?.user.id === session.user.id));
+        setChecking(false);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError('');
+    if (password.length < 6 || password !== confirmation) {
+      setError('Enter at least six characters and make sure the passwords match.');
+      return;
+    }
+    if (!recoverySession() || busy) return;
+    setBusy(true);
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password });
+      if (updateError) throw updateError;
+      setDone(true);
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (updateError) {
+      setError(updateError.message || 'Could not update your password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loginTo = seller ? '/seller/login' : '/login';
+  const forgotTo = seller ? '/forgot-password?role=seller' : '/forgot-password';
+  return (
+    <AuthShell title="Set a new password" subtitle="Choose a new password for your JAYVA account."
+      footer={<Link to={loginTo} className="font-semibold text-emerald hover:underline">Back to sign in</Link>}>
+      {done ? <p className="mt-4 text-sm font-semibold text-emerald" role="status">Password updated. You can sign in with your new password.</p>
+        : checking ? <p className="mt-4 text-sm" role="status">Checking your reset link…</p>
+        : !ready ? <p className="mt-4 text-sm">This reset link is unavailable or expired. <Link to={forgotTo} className="font-semibold text-emerald underline">Request a new link</Link>.</p>
+        : <form className="mt-5 space-y-4" onSubmit={submit}>
+          <div><label htmlFor="reset-new" className="label">New password</label><input id="reset-new" className="input" type="password" autoComplete="new-password" minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} /></div>
+          <div><label htmlFor="reset-confirm" className="label">Confirm password</label><input id="reset-confirm" className="input" type="password" autoComplete="new-password" required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></div>
+          {error && <p role="alert" className="text-sm text-rust">{error}</p>}
+          <button className="btn-primary w-full" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
+        </form>}
     </AuthShell>
   );
 }
@@ -403,7 +491,7 @@ function CancelOrderForm({ order, onDone }) {
         {CANCEL_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
       </select>
       <p className="mt-2 text-xs text-charcoal/60">Only a New order can be cancelled. Cancelled cash on delivery orders require no payment.</p>
-      {error && <p className="mt-2 text-sm font-medium text-terracotta" role="alert">{error}</p>}
+      {error && <p className="mt-2 text-sm font-medium text-rust" role="alert">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button disabled={busy} className="rounded-full bg-terracotta px-5 py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-50">
           {busy ? 'Cancelling…' : 'Confirm Cancel'}
@@ -472,7 +560,7 @@ function ReturnRequestForm({ order }) {
         The seller will approve it, then mark the refund as paid.
         {existing.length > 0 && <> This order already has {existing.length} request(s).</>}
       </p>
-      {error && <p className="mt-2 text-sm font-medium text-terracotta" role="alert">{error}</p>}
+      {error && <p className="mt-2 text-sm font-medium text-rust" role="alert">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button disabled={busy} className="btn-primary !px-5 !py-2.5">{busy ? 'Sending…' : 'Send Return Request'}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn-ghost !px-4 !py-2">Close</button>
@@ -580,7 +668,8 @@ export function MyOrdersPage() {
 
 export function OrderDetailsPage() {
   const { orderNumber } = useParams();
-  const { orders, returns } = useStore();
+  const { orders, returns, reorder } = useStore();
+  const navigate = useNavigate();
   const order = orders.find((o) => o.orderNumber === orderNumber);
   if (!order) {
     return (
@@ -625,6 +714,9 @@ export function OrderDetailsPage() {
           </span>
         </p>
         <div className="mt-5 flex flex-wrap gap-2.5">
+          <button type="button" className="btn-ghost" onClick={() => {
+            if (reorder(order.items || []).added) navigate('/cart');
+          }}><ShoppingBag className="h-4 w-4" /> Buy again</button>
           <CancelOrderForm order={order} />
           <ReturnRequestForm order={order} />
         </div>

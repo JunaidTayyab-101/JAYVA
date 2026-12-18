@@ -7,6 +7,8 @@ export default {
         ivory: '#FAF6EF',
         emerald: { DEFAULT: '#073B2E', deep: '#052A21', soft: '#0E5240' },
         brass: '#C6A15B',
+        bronze: '#77571F',
+        rust: '#9C3921',
         terracotta: '#D96C47',
         sage: '#E3EBE0',
         charcoal: '#1C1A17',

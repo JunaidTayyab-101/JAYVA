@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Car, ChevronRight, Dumbbell, Gamepad2, Heart, History, Home,
   LayoutGrid, Menu, Package, RotateCcw, Search, Shirt, ShoppingBag, Smartphone,
   Sofa, Sparkles, Tv, Truck, User, X,
 } from 'lucide-react';
-import { useStore, matchesSearch } from '../context/StoreContext.jsx';
+import { useStore } from '../context/StoreContext.jsx';
+import { searchProducts } from '../lib/search.js';
 import { signedInSellerShop } from '../seller/sellerStore.jsx';
 
 /* The Seller Dashboard link belongs only to a signed-in seller account.
@@ -47,63 +48,82 @@ export function Logo({ light = false, big = false }) {
   );
 }
 
+const SEARCH_HISTORY = 'jayva:recent-searches';
+
+function recentSearches() {
+  try {
+    const values = JSON.parse(localStorage.getItem(SEARCH_HISTORY) || '[]');
+    return Array.isArray(values) ? values.filter(value => typeof value === 'string').slice(0, 5) : [];
+  } catch { return []; }
+}
+
 export function SearchBar({ className = '', onDone }) {
-  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [recent, setRecent] = useState(recentSearches);
+  const listId = useId();
   const navigate = useNavigate();
   const { products, categories } = useStore();
-  const term = q.trim().toLowerCase();
-  const suggestions = term.length < 2 ? [] : [
-    ...products.filter((p) => matchesSearch(p, term))
-      .slice(0, 6).map((p) => ({ key: `p-${p.slug}`, label: p.name, hint: p.brand, image: p.image, to: `/product/${p.slug}` })),
-    ...categories.filter((c) => c.name.toLowerCase().includes(term))
-      .slice(0, 2).map((c) => ({ key: `c-${c.slug}`, label: c.name, hint: 'Category', image: c.image, to: `/products?category=${c.slug}` })),
-  ].slice(0, 7);
-  const go = (to) => { setOpen(false); setQ(''); navigate(to); onDone?.(); };
+  const term = query.trim();
+  const searchUrl = value => '/search?q=' + encodeURIComponent(value);
+  const suggestions = term.length >= 2 ? [
+    ...searchProducts(products, term).slice(0, 5).map(product => ({ label: product.name, hint: product.brand, image: product.image, to: '/product/' + product.slug })),
+    ...categories.filter(category => category.name.toLowerCase().includes(term.toLowerCase())).slice(0, 2)
+      .map(category => ({ label: category.name, hint: 'Category', to: '/products?category=' + category.slug })),
+  ] : !term ? recent.map(value => ({ label: value, hint: 'Recent search', to: searchUrl(value) })) : [];
+  const expanded = open && suggestions.length > 0;
+  const close = () => { setOpen(false); setActive(-1); };
+  const go = to => {
+    const savedTerm = term || new URL(to, window.location.origin).searchParams.get('q');
+    if (savedTerm) {
+      const values = [savedTerm, ...recentSearches().filter(value => value.toLowerCase() !== savedTerm.toLowerCase())].slice(0, 5);
+      try { localStorage.setItem(SEARCH_HISTORY, JSON.stringify(values)); } catch { /* storage unavailable */ }
+      setRecent(values);
+    }
+    close();
+    setQuery('');
+    navigate(to);
+    onDone?.();
+  };
+  const onKey = event => {
+    if (event.key === 'Escape') { close(); return; }
+    if (!suggestions.length || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    setOpen(true);
+    setActive(index => event.key === 'ArrowDown'
+      ? (index + 1) % suggestions.length
+      : index <= 0 ? suggestions.length - 1 : index - 1);
+  };
   return (
-    <form
-      className={`relative ${className}`}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (q.trim()) go(`/search?q=${encodeURIComponent(q.trim())}`);
-      }}
-      role="search"
-    >
-      <div className="flex overflow-hidden rounded-full border border-emerald/20 bg-white focus-within:border-emerald focus-within:ring-2 focus-within:ring-emerald/15">
-        <input
-          value={q}
-          name="q"
-          autoComplete="off"
-          onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-          placeholder="Search products, brands and categories…"
-          className="w-full min-w-0 bg-transparent px-5 py-3 text-sm outline-none placeholder:text-charcoal/40"
-          aria-label="Search products"
-          aria-expanded={open && suggestions.length > 0}
-        />
-        <button type="submit" className="flex shrink-0 items-center gap-2 bg-emerald px-4 text-sm font-semibold text-ivory transition hover:bg-emerald-soft sm:px-5" aria-label="Search">
-          <Search className="h-4 w-4" /> <span className="hidden sm:inline">Search</span>
-        </button>
+    <form className={`relative ${className}`} role="search"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
+      onSubmit={event => {
+        event.preventDefault();
+        if (expanded && suggestions[active]) go(suggestions[active].to);
+        else if (term) go(searchUrl(term));
+      }}>
+      <div className="flex overflow-hidden rounded-lg border border-emerald/20 bg-white focus-within:border-emerald focus-within:ring-2 focus-within:ring-emerald/15">
+        <input value={query} name="q" autoComplete="off" maxLength={120} role="combobox" aria-autocomplete="list"
+          aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
+          aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
+          onChange={event => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
+          onFocus={() => { setRecent(recentSearches()); setOpen(true); }} onKeyDown={onKey}
+          placeholder="Search products or brands" aria-label="Search products"
+          className="min-h-11 w-full min-w-0 bg-transparent px-3 text-base outline-none placeholder:text-charcoal/65 sm:text-sm" />
+        <button type="submit" aria-label="Search" className="shrink-0 bg-emerald px-4 text-ivory hover:bg-emerald-soft"><Search className="h-4 w-4" /></button>
       </div>
-      {open && suggestions.length > 0 && (
-        <ul className="absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-emerald/10 bg-white py-1.5 text-left shadow-lift" role="listbox" aria-label="Search suggestions">
-          {suggestions.map((item) => (
-            <li key={item.key}>
-              <button
-                type="button"
-                role="option"
-                aria-selected="false"
-                onMouseDown={(e) => { e.preventDefault(); go(item.to); }}
-                onClick={() => go(item.to)}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-sage/60"
-              >
-                <img src={item.image} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-charcoal">{item.label}</span>
-                  <span className="block truncate text-xs text-charcoal/50">{item.hint}</span>
+      {expanded && (
+        <ul id={listId} role="listbox" aria-label="Search suggestions" className="absolute inset-x-0 top-full z-50 mt-1 max-h-72 overflow-auto rounded-xl border border-emerald/15 bg-white py-1 shadow-lift">
+          {suggestions.map((item, index) => (
+            <li key={item.to} id={`${listId}-${index}`} role="option" aria-selected={active === index}>
+              <button type="button" tabIndex={-1} onPointerDown={event => event.preventDefault()} onClick={() => go(item.to)}
+                className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left hover:bg-sage ${active === index ? 'bg-sage' : ''}`}>
+                {item.image && <img src={item.image} alt="" className="h-8 w-8 shrink-0 rounded-md object-cover" loading="lazy" />}
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold">{item.label}</span>
+                  {item.hint && <span className="block truncate text-xs text-charcoal/75">{item.hint}</span>}
                 </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-charcoal/30" />
               </button>
             </li>
           ))}
@@ -275,7 +295,7 @@ export function Header() {
         </div>
       </div>
       <div className="border-b border-emerald/10 bg-ivory/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 min-[400px]:px-4 sm:px-6 md:gap-4 xl:gap-8">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 min-[400px]:px-4 sm:px-6 md:gap-4 xl:gap-8">
           <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-emerald hover:bg-sage sm:h-11 sm:w-11 lg:hidden" onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen}>
             <Menu className="h-6 w-6" />
           </button>
@@ -283,7 +303,7 @@ export function Header() {
           <Logo />
           <SearchBar className="hidden min-w-0 flex-1 md:block" />
           <nav className="ml-auto flex items-center gap-1 sm:gap-2" aria-label="Account">
-            <Link to={user ? '/account' : '/join'} className="hidden items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-emerald transition hover:bg-sage sm:flex">
+            <Link to={user ? '/account' : '/login'} className="hidden items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-emerald transition hover:bg-sage sm:flex">
               <User className="h-5 w-5" />
               <span className="hidden xl:block">{user ? user.name.split(' ')[0] : 'Join / Sign in'}</span>
             </Link>
@@ -297,12 +317,12 @@ export function Header() {
             </Link>
           </nav>
         </div>
-        <div className="mx-auto max-w-7xl px-4 pb-3 sm:px-6 md:hidden">
+        <div className="mx-auto max-w-7xl px-4 pb-2 sm:px-6 md:hidden">
           <SearchBar />
         </div>
         {!location.pathname.startsWith('/sell') && !location.pathname.startsWith('/seller') && !location.pathname.startsWith('/admin') && (
         <nav className="hidden border-t border-emerald/10 lg:block" aria-label="Categories">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-1.5 px-6 py-2.5 xl:gap-x-7">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1.5 px-6 py-2 xl:gap-x-5">
             <NavLink to="/products" className={({ isActive }) => `nav-link whitespace-nowrap font-semibold ${isActive ? 'text-emerald' : ''}`}>All Products</NavLink>
             {categories.map((c) => (
               <NavLink key={c.slug} to={`/products?category=${c.slug}`} className="nav-link whitespace-nowrap">{c.name}</NavLink>
@@ -420,13 +440,25 @@ export function Toast() {
 }
 
 export default function Layout() {
+  const { catalogSource, retryCatalog } = useStore();
+  const { pathname } = useLocation();
+  const needsCatalog = pathname === '/' || /^\/(products|product|categories|search|cart|checkout|shop)(\/|$)/.test(pathname);
   return (
     <div className="flex min-h-screen flex-col">
       <Header />
-      <main className="flex-1 pb-16 lg:pb-0"><Outlet /></main>
+      <main className="flex-1 pb-16 lg:pb-0">
+        {catalogSource === 'demo' && <p className="bg-sage px-4 py-2 text-center text-xs font-semibold text-emerald">Demo catalog · Checkout is unavailable</p>}
+        {needsCatalog && catalogSource === 'loading' ? (
+          <p className="mx-auto max-w-7xl px-4 py-10 text-sm text-emerald" role="status">Loading catalog…</p>
+        ) : needsCatalog && catalogSource === 'error' ? (
+          <section className="mx-auto max-w-7xl px-4 py-10">
+            <h1 className="font-display text-2xl font-semibold text-emerald">The catalog is unavailable</h1>
+            <button type="button" className="btn-primary mt-4" onClick={retryCatalog}>Try again</button>
+          </section>
+        ) : <Outlet />}
+      </main>
       <Footer />
       <MobileNav />
-      <Toast />
     </div>
   );
 }

@@ -1,29 +1,12 @@
-export function sizesFor(product) {
-  if (/^(?:.*)(sneakers?|shoes?|boots?)\b/i.test(product.name)) return ['EU 38','EU 39','EU 40','EU 41','EU 42','EU 43','EU 44','EU 45'];
-  if (/(jackets?|hoodies?|shirts?)\b/i.test(product.name)) return ['XS','S','M','L','XL','XXL'];
-  return [];
-}
-
-export function unitsInCart(cart, slug, except) {
-  return Object.entries(cart).reduce((sum, [key, n]) =>
-    key !== except && key.split('|')[0] === slug ? sum + n : sum, 0);
-}
-
-export function matchesSearch(p, term) {
-  const normalize = text => text.toLowerCase()
-    .replace(/\b(ear[ -]?phones?|ear[ -]?buds?|earpods?|headphones?)\b/g, 'earbuds')
-    .replace(/\b(bluetooth|wireless|tws)\b/g, 'wireless')
-    .replace(/\b(sneakers?|shoes?|trainers?)\b/g, 'shoes');
-  const text = normalize([p.name,p.brand,p.category,p.description,...Object.values(p.specs || {})].join(' '));
-  return normalize(term.trim()).split(/\s+/).every(token => text.includes(token));
-}
-
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { products as demoProducts, categories as demoCategories } from '../data/catalog.js';
 import { demoShops, withShop } from '../data/shops.js';
+import { planReorder, sizesFor, unitsInCart } from '../lib/cart.js';
+export { sizesFor, unitsInCart } from '../lib/cart.js';
 import { withPromo } from '../lib/promo.js';
 import { apiFetch, isApiMode } from '../lib/api.js';
 import { buildReturnRecord, loadReturns, saveReturns, seedBuyerOrders } from '../lib/orders.js';
+import { observeAuthSession } from '../lib/auth-observer.js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 
 const StoreContext = createContext(null);
@@ -71,17 +54,19 @@ function mergedDemoCatalog() {
 }
 
 export function StoreProvider({ children }) {
-  const [shops, setShops] = useState(() => mergedDemoCatalog().shops);
-  const [products, setProducts] = useState(() => mergedDemoCatalog().products);
-  const [categories, setCategories] = useState(demoCategories);
+  const [shops, setShops] = useState(() => isApiMode ? [] : mergedDemoCatalog().shops);
+  const [products, setProducts] = useState(() => isApiMode ? [] : mergedDemoCatalog().products);
+  const [categories, setCategories] = useState(() => isApiMode ? [] : demoCategories);
   const [catalogSource, setCatalogSource] = useState(isApiMode ? 'loading' : 'demo');
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState(() => isApiMode
+    ? DEFAULT_SETTINGS
+    : { ...DEFAULT_SETTINGS, ...load('adminDb:v1', null)?.settings });
   const [cart, setCart] = useState(() => load('cart', {})); // { slug: qty }
   const [recent, setRecent] = useState(() => load('recent', []));
   const [rawOrders, setRawOrders] = useState(() => load('orders', []));
   const [returns, setReturns] = useState(() => loadReturns());
   const [deducted, setDeducted] = useState(() => load('deducted', {})); // session stock deduction
-  const [user, setUser] = useState(() => load('user', null));
+  const [user, setUser] = useState(() => isSupabaseConfigured ? null : load('user', null));
   // A sign-in, logout or slow API response must never replace another list.
   const listKey = user?.email ? 'wishlist:' + user.email.toLowerCase() : 'guestWishlist';
   const [lists, setLists] = useState(() => ({
@@ -103,7 +88,7 @@ export function StoreProvider({ children }) {
   const orders = useMemo(() => {
     if (isSupabaseConfigured) return rawOrders.filter(o => user?.email &&
       (o.buyerEmail || o.customer?.email || '').toLowerCase() === user.email.toLowerCase());
-    if (user?.email !== 'buyer@jayva.pk') return rawOrders;
+    if (isApiMode || user?.email !== 'buyer@jayva.pk') return rawOrders;
     const known = new Set(rawOrders.map((o) => o.orderNumber));
     return [...rawOrders, ...seedBuyerOrders().filter((o) => !known.has(o.orderNumber))]
       .sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -115,28 +100,45 @@ export function StoreProvider({ children }) {
     toastTimer.current = setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Live catalog + settings from the Express API when VITE_API_URL is set;
-  // built-in demo data otherwise (clearly a fallback, never silent in UI state).
+  // The configured API is authoritative, including a successful empty result.
   const refreshCatalog = useCallback(async () => {
     const [p, c, s] = await Promise.all([
       apiFetch('/api/products?limit=200'),
       apiFetch('/api/categories'),
       apiFetch('/api/settings').catch(() => null),
     ]);
-    if (p.products?.length) setProducts(p.products.map((x) => withPromo(withShop(x))));
-    if (p.shops?.length) setShops(p.shops);
-    if (c.categories?.length) setCategories(c.categories);
+    if (!Array.isArray(p.products) || !Array.isArray(c.categories)) throw new Error('Invalid catalog response.');
+    setProducts(p.products.map((product) => p.source === 'demo' ? withPromo(withShop(product)) : product));
+    setShops(p.shops ?? []);
+    setCategories(c.categories);
     if (s?.settings) setSettings({ ...DEFAULT_SETTINGS, ...s.settings });
     // Server stock is authoritative in API mode: clear any local session
     // deduction so an API order is never deducted twice after a reload.
     setDeducted({});
-    setCatalogSource('api');
+    setCatalogSource(p.source === 'demo' ? 'demo' : 'api');
   }, []);
 
-  useEffect(() => {
-    if (!isApiMode) return;
-    refreshCatalog().catch(() => setCatalogSource('demo-fallback'));
+  const retryCatalog = useCallback(() => {
+    setCatalogSource('loading');
+    return refreshCatalog().catch(() => setCatalogSource('error'));
   }, [refreshCatalog]);
+
+  useEffect(() => {
+    if (!isApiMode) return undefined;
+    const refresh = () => refreshCatalog().catch(() => {});
+    window.addEventListener('jayva:shops-changed', refresh);
+    return () => window.removeEventListener('jayva:shops-changed', refresh);
+  }, [refreshCatalog]);
+
+  useEffect(() => {
+    if (isApiMode) retryCatalog();
+  }, [retryCatalog]);
+
+  useEffect(() => {
+    const update = (event) => setSettings(previous => ({ ...previous, ...event.detail }));
+    window.addEventListener('jayva:settings-changed', update);
+    return () => window.removeEventListener('jayva:settings-changed', update);
+  }, []);
 
   // Seller/admin changes on this device (new product, suspend, vacation mode)
   // refresh the demo storefront immediately.
@@ -159,6 +161,7 @@ export function StoreProvider({ children }) {
   // is forwarded by apiFetch; RLS keeps rows strictly their own).
   useEffect(() => {
     if (!isApiMode || !user?.email) return;
+    let active = true;
     (async () => {
       try {
         const [w, o, r] = await Promise.all([
@@ -166,6 +169,7 @@ export function StoreProvider({ children }) {
           apiFetch('/api/orders').catch(() => null),
           apiFetch('/api/returns').catch(() => null),
         ]);
+        if (!active) return;
         if (Array.isArray(w?.wishlist)) setWishlist(w.wishlist);
         if (Array.isArray(o?.orders)) {
           setRawOrders((prev) => {
@@ -177,6 +181,7 @@ export function StoreProvider({ children }) {
         if (Array.isArray(r?.returns)) setReturns(r.returns);
       } catch { /* local copies remain as fallback */ }
     })();
+    return () => { active = false; };
   }, [user?.email]);
 
   // Supabase auth session (real mode): restored from localStorage on every
@@ -184,22 +189,20 @@ export function StoreProvider({ children }) {
   // signed in until Sign out. Demo mode keeps a local user (also persisted).
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
-    let alive = true;
-    const apply = async (session) => {
-      const u = session?.user;
-      if (!u) { if (alive) { setUser(null); setAuthReady(true); } return; }
-      // Linked accounts: one identity may be buyer AND seller (is_buyer).
-      // A seller-only or Admin session still never signs in as a buyer.
-      const { data: profile } = await supabase.from('profiles').select('*').eq('id', u.id).maybeSingle();
-      if (!alive) return;
+    return observeAuthSession(supabase.auth, async (session, event, isCurrent) => {
+      const account = session?.user;
+      if (!account || event === 'PASSWORD_RECOVERY') {
+        if (isCurrent()) { setUser(null); setAuthReady(true); }
+        return;
+      }
+      const { data: profile, error } = await supabase.from('profiles').select('role,is_buyer,name').eq('id', account.id).maybeSingle();
+      if (error) throw error;
+      if (!isCurrent()) return;
       setUser((profile?.role === 'customer' || profile?.is_buyer)
-        ? { id: u.id, email: u.email, name: profile.name || u.user_metadata?.name || u.email.split('@')[0] }
+        ? { id: account.id, email: account.email, name: profile.name || account.user_metadata?.name || account.email?.split('@')[0] || 'Buyer' }
         : null);
       setAuthReady(true);
-    };
-    supabase.auth.getSession().then(({ data }) => apply(data?.session)).catch(() => { if (alive) setAuthReady(true); });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => { apply(session); });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
+    }, () => { setUser(null); setAuthReady(true); });
   }, []);
 
   useEffect(() => save('cart', cart), [cart]);
@@ -233,6 +236,15 @@ export function StoreProvider({ children }) {
     showToast('Added to cart.');
     return true;
   }, [stockOf, cart, showToast]);
+
+  const reorder = useCallback((items) => {
+    const result = planReorder(cart, items, bySlug, stockOf);
+    if (result.added) setCart(result.cart);
+    showToast(result.skipped
+      ? result.added + ' lines added. ' + result.skipped + ' unavailable or missing a valid size.'
+      : 'Order items added at current prices.');
+    return result;
+  }, [cart, bySlug, stockOf, showToast]);
 
   const setQty = useCallback((key, qty) => {
     const [slug] = key.split('|');
@@ -295,6 +307,7 @@ export function StoreProvider({ children }) {
   const total = subtotal + delivery;
 
 
+  const checkoutAttempt = useRef(null);
   const placeOrder = useCallback(async customer => {
     if (!user?.email || !isApiMode || !isSupabaseConfigured || catalogSource !== 'api')
       throw new Error('Checkout unavailable. Your cart has been saved.');
@@ -305,14 +318,23 @@ export function StoreProvider({ children }) {
       if (unitsInCart(cart, product.slug) > stockOf(product)) throw new Error('Please reduce the quantity of ' + product.name);
       return { slug: product.slug, qty, size };
     });
+    const payload = new TextEncoder().encode(JSON.stringify([user.email, customer, items]));
+    const digest = await crypto.subtle.digest('SHA-256', payload);
+    const signature = Array.from(new Uint8Array(digest)).join('.');
+    const previous = checkoutAttempt.current ?? load('checkout-attempt', null);
+    const requestId = previous?.signature === signature ? previous.requestId : crypto.randomUUID();
+    checkoutAttempt.current = { signature, requestId };
+    save('checkout-attempt', checkoutAttempt.current);
     const { order: saved } = await apiFetch('/api/orders', {
       method: 'POST',
-      body: JSON.stringify({ customer, items, paymentMethod: 'cod' }),
+      body: JSON.stringify({ customer, items, paymentMethod: 'cod', requestId }),
     });
     if (!saved?.orderNumber || saved.paymentStatus !== 'Pending' || !saved.items?.length)
       throw new Error('Order could not be confirmed. Check My Orders before retrying.');
     const order = { ...saved, customer, buyerEmail: user.email, date: new Date().toISOString() };
     setRawOrders(prev => [order, ...prev.filter(o => o.orderNumber !== order.orderNumber)]);
+    checkoutAttempt.current = null;
+    save('checkout-attempt', null);
     setCart({});
     refreshCatalog().catch(() => {});
     return order;
@@ -374,9 +396,9 @@ export function StoreProvider({ children }) {
   }, [returns, user, showToast]);
 
   const value = {
-    products, categories, shops, catalogSource, settings, bySlug, stockOf, subscribeNewsletter,
+    products, categories, shops, catalogSource, retryCatalog, settings, bySlug, stockOf, subscribeNewsletter,
     cart, cartItems, cartCount, subtotal, delivery, total,
-    addToCart, setQty, removeFromCart,
+    addToCart, reorder, setQty, removeFromCart,
     wishlist, toggleWishlist, recent, markViewed,
     orders, placeOrder, cancelOrder, returns, requestReturn, user, setUser, authReady, toast, showToast,
   };

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { products as catalogProducts } from '../data/catalog.js';
 import { demoShops, shopBySlug, withShop } from '../data/shops.js';
 import { apiFetch, isApiMode } from '../lib/api.js';
+import { observeAuthSession } from '../lib/auth-observer.js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import { withPromo, commissionForItem, payoutInfoForOrder, payoutScheduleLabel, payoutScheduleDays, DEFAULT_MIN_PROMO } from '../lib/promo.js';
 import { loadReturns, saveReturns } from '../lib/orders.js';
@@ -151,37 +152,34 @@ export function SellerProvider({ children }) {
   // end the session on an explicit Sign out.
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
-    let alive = true;
-    const apply = async (authSession, event) => {
+    return observeAuthSession(supabase.auth, async (authSession, event, isCurrent) => {
       const stored = load(SELLER_SESSION_KEY, null);
-      if (!authSession?.user) {
-        if (event === 'SIGNED_OUT' && stored?.mode === 'supabase') setSession(null);
-        if (alive) setAuthReady(true);
+      if (!authSession?.user || event === 'PASSWORD_RECOVERY') {
+        if (isCurrent()) setSession(null);
+        if (isCurrent()) setAuthReady(true);
         return;
       }
       const email = String(authSession.user.email || '').toLowerCase();
-      if (stored?.mode === 'supabase' && stored.email === email) {
+      if (event === 'TOKEN_REFRESHED' && stored?.mode === 'supabase' && stored.email === email) {
         if (stored.token !== authSession.access_token) setSession({ ...stored, token: authSession.access_token });
-        if (alive) setAuthReady(true);
+        if (isCurrent()) setAuthReady(true);
         return;
       }
-      if (!stored) {
+      if (isCurrent() && stored?.email !== email) setSession(null);
+      {
         // Session saved by Supabase but local seller record missing: rebuild
         // it from the API so the seller is not asked to log in again.
         try {
           const r = await apiFetch('/api/seller/login', { method: 'POST', body: JSON.stringify({}) });
-          if (alive && r?.shop?.slug) {
+          if (!isCurrent()) return;
+          if (r?.shop?.slug) {
             setDb((prev) => ({ ...prev, shop: { ...prev.shop, ...r.shop } }));
             setSession({ email, name: r.shop.ownerName || r.shop.name, shopSlug: r.shop.slug, shopName: r.shop.name, role: 'seller', mode: 'supabase', token: authSession.access_token });
-          }
-        } catch { /* not a seller session — leave signed out */ }
+          } else setSession(null);
+        } catch { if (isCurrent()) setSession(null); }
       }
-      if (alive) setAuthReady(true);
-    };
-    supabase.auth.getSession().then(({ data }) => apply(data?.session)).catch(() => { if (alive) setAuthReady(true); });
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => { apply(s, event); });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      if (isCurrent()) setAuthReady(true);
+    }, () => { setSession(null); setAuthReady(true); });
   }, []);
 
   const sellerFetch = useCallback(async (path, options = {}) => {
@@ -369,21 +367,21 @@ export function SellerProvider({ children }) {
     notifyShopsChanged();
   }, [session?.email]);
 
-  const saveProduct = useCallback((form, existingSlug) => {
+  const saveProduct = useCallback(async (form, existingSlug) => {
     // No listing before Admin approval — enforced here as well as in the UI
     // and on the server, so a pending shop can never create a product.
     if (!existingSlug && db.shop.status !== 'approved') {
       throw new Error('Your shop is waiting for Admin approval. You can add listings after approval.');
     }
     const adminDb = load('jayva:adminDb:v1', null);
-    const minPromo = Number(adminDb?.settings?.minPromoPercent ?? DEFAULT_MIN_PROMO);
+    const minPromo = Number(apiData?.stats?.stats?.minPromoPercent ?? adminDb?.settings?.minPromoPercent ?? DEFAULT_MIN_PROMO);
     if (!(Number(form.promoPercent) >= minPromo && Number(form.promoPercent) <= 100)) {
       throw new Error(`Percent must be at least ${minPromo}%.`);
     }
     // Compute the saved product before setState: React may defer the
     // updater, and the API sync/toast below must not depend on it running.
     const base = existingSlug
-      ? (db.products.find((p) => p.slug === existingSlug)
+      ? (apiData?.products?.find((p) => p.slug === existingSlug) || db.products.find((p) => p.slug === existingSlug)
         || withShop(catalogProducts.find((p) => p.slug === existingSlug) || {}))
       : {};
     let slug = existingSlug || slugify(form.name);
@@ -397,30 +395,46 @@ export function SellerProvider({ children }) {
       gallery: form.gallery?.length ? form.gallery : [form.image].filter(Boolean),
       specs: base.specs || { Brand: form.brand, Delivery: '2–4 working days', Returns: '7-day easy returns' },
     };
+    if (isApiMode) {
+      const path = existingSlug ? '/api/seller/products/' + encodeURIComponent(existingSlug) : '/api/seller/products';
+      const response = await sellerFetch(path, {
+        method: existingSlug ? 'PUT' : 'POST',
+        body: JSON.stringify({ ...form, slug }),
+      });
+      if (!response.product?.slug) throw new Error('The server could not confirm the listing.');
+      const product = response.product;
+      setApiData(prev => prev?.products ? { ...prev, products: existingSlug
+        ? prev.products.map(item => item.slug === existingSlug ? product : item)
+        : [product, ...prev.products] } : prev);
+      notifyShopsChanged();
+      showToast(existingSlug ? 'Product updated.' : 'Product published.');
+      return product;
+    }
     setDb((prev) => {
       const products = [...prev.products];
       const idx = products.findIndex((p) => p.slug === slug);
       if (idx >= 0) products[idx] = saved; else products.unshift(saved);
       return { ...prev, products, deletedSlugs: prev.deletedSlugs.filter((s) => s !== slug) };
     });
-    sync(existingSlug ? `/api/seller/products/${existingSlug}` : '/api/seller/products', existingSlug ? 'PUT' : 'POST', existingSlug ? saved : { ...saved, rulesAgreed: true });
     notifyShopsChanged();
     showToast(existingSlug
       ? 'Product updated.'
-      : `Product listed at ${saved.promoPercent}% promoted — now live on JAYVA.`);
+      : 'Product added to the local demo catalog.');
     return saved;
-  }, [db, sync, showToast]);
+  }, [db, apiData?.products, apiData?.stats, sellerFetch, showToast]);
 
-  const deleteProduct = useCallback((slug) => {
-    setDb((prev) => ({
+  const deleteProduct = useCallback(async (slug) => {
+    if (isApiMode) {
+      await sellerFetch('/api/seller/products/' + encodeURIComponent(slug), { method: 'DELETE' });
+      setApiData(prev => prev?.products ? { ...prev, products: prev.products.filter(product => product.slug !== slug) } : prev);
+    } else setDb((prev) => ({
       ...prev,
       products: prev.products.filter((p) => p.slug !== slug),
       deletedSlugs: [...new Set([...prev.deletedSlugs, slug])],
     }));
-    sync(`/api/seller/products/${slug}`, 'DELETE');
     notifyShopsChanged();
     showToast('Product removed from your shop.');
-  }, [sync, showToast]);
+  }, [sellerFetch, showToast]);
 
   const updateOrderStatus = useCallback((orderNumber, status, reason) => {
     setDb((prev) => ({
@@ -493,7 +507,7 @@ export function SellerProvider({ children }) {
   }, [db, apiData]);
 
   const myProducts = useMemo(() => {
-    if (apiData?.products?.length) return apiData.products;
+    if (isApiMode) return apiData?.products ?? [];
     const overrides = new Map(db.products.map((p) => [p.slug, p]));
     const mine = catalogProducts
       .map((p) => withPromo(withShop(p)))

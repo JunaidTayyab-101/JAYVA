@@ -4,7 +4,7 @@ import { BadgeCheck, ChevronRight, Heart, Store, Minus, Plus, RotateCcw, ShieldC
 import { useStore, sizesFor, unitsInCart } from '../context/StoreContext.jsx';
 import { ProductGrid, SectionHeading } from '../components/ProductCard.jsx';
 import { salePct, formatPKR } from '../lib/api.js';
-import { rankCompare } from '../lib/promo.js';
+import { organicCompare } from '../lib/promo.js';
 
 export default function ProductDetail() {
   const { slug } = useParams();
@@ -41,7 +41,7 @@ export default function ProductDetail() {
   }, [slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const related = useMemo(
-    () => (product ? products.filter((p) => p.category === product.category && p.slug !== product.slug).sort(rankCompare(stockOf)) : []),
+    () => (product ? products.filter((p) => p.category === product.category && p.slug !== product.slug).sort(organicCompare(stockOf)) : []),
     [products, product, stockOf],
   );
 
@@ -62,8 +62,8 @@ export default function ProductDetail() {
   const pct = salePct(product);
   const category = categories.find((c) => c.slug === product.category);
   const shop = shops.find(s => s.slug === product.shopSlug);
-  const delivery = shop?.deliveryPolicy || '2–4 working days';
-  const returns = shop?.returnsPolicy || '7 days from delivery for damaged or incorrect items';
+  const delivery = shop?.deliveryPolicy || 'No delivery estimate listed';
+  const returns = shop?.returnsPolicy || 'No return terms listed';
   const sizes = sizesFor(product);
   const needsSize = sizes.length > 0 && !sizes.includes(size);
   const gallery = [product.image, ...(product.gallery || [])].filter(Boolean)
@@ -96,7 +96,7 @@ export default function ProductDetail() {
         <div>
           <div className="relative overflow-hidden rounded-[2rem] bg-sage shadow-card">
             <img src={gallery[imgIdx]} alt={product.name} className="aspect-[4/3] w-full object-cover" onError={(e) => { e.currentTarget.src = `https://picsum.photos/seed/${product.slug}/900/675`; }} />
-            {pct > 0 && !soldOut && <span className="absolute left-4 top-4 rounded-full bg-terracotta px-3 py-1.5 text-sm font-bold text-white">-{pct}% OFF</span>}
+            {pct > 0 && !soldOut && <span className="absolute left-4 top-4 rounded-full bg-rust px-3 py-1.5 text-sm font-bold text-white">-{pct}% OFF</span>}
             {soldOut && <span className="absolute left-4 top-4 rounded-full bg-charcoal px-3 py-1.5 text-sm font-bold text-white">Sold out</span>}
           </div>
           {gallery.length > 1 && <div className="mt-4 flex gap-3">
@@ -110,7 +110,7 @@ export default function ProductDetail() {
 
         <div className="text-left">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-brass">{product.brand}{category ? ` · ${category.name}` : ''}</p>
-          <h1 className="mt-2 font-display text-4xl font-semibold leading-tight text-emerald">{product.name}</h1>
+          <h1 className="mt-2 font-display text-3xl sm:text-4xl font-semibold leading-tight text-emerald">{product.name}</h1>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-charcoal/60">
             <span className={`font-semibold ${soldOut ? 'text-terracotta' : 'text-emerald'}`}>
               {soldOut ? 'Out of stock' : stock === Infinity ? 'In stock' : stock <= 5 ? `Hurry — only ${stock} left` : `${stock} in stock`}
@@ -185,9 +185,9 @@ export default function ProductDetail() {
           </div>
 
           <div className="mt-8 grid gap-3 rounded-3xl bg-white p-5 shadow-card sm:grid-cols-3">
-            {[[Truck, 'Delivery terms below'], [ShieldCheck, 'Cash on delivery'], [RotateCcw, 'Returns terms below']].map(([Icon, text]) => (
-              <div key={text} className="flex items-center gap-2.5 text-sm font-medium text-charcoal/75">
-                <Icon className="h-5 w-5 shrink-0 text-emerald" /> {text}
+            {[[Truck, 'Delivery', delivery], [ShieldCheck, 'Payment', 'Cash on delivery'], [RotateCcw, 'Returns', returns]].map(([Icon, label, text]) => (
+              <div key={label} className="flex items-start gap-2.5 text-sm text-charcoal/75">
+                <Icon className="h-5 w-5 shrink-0 text-emerald" /> <div><p className="font-semibold text-emerald">{label}</p><p className="mt-1 break-words">{text}</p></div>
               </div>
             ))}
           </div>

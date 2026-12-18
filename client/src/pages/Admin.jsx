@@ -1241,17 +1241,28 @@ export function AdminSettingsPage() {
   const { db, saveSettings } = useAdmin();
   const [form, setForm] = useState(() => ({ ...db.settings }));
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   useEffect(() => { setForm({ ...db.settings }); }, [db.settings]);
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
-  const submit = (e) => {
+  const pakistanTime = value => value ? new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Karachi' }).replace(' ', 'T').slice(0, 16) : '';
+  const saleFields = ['flashSaleStartsAt', 'flashSaleEndsAt'];
+  const [saleTimes, setSaleTimes] = useState(null);
+  const currentSaleTimes = saleTimes ?? saleFields.map(key => pakistanTime(form[key]));
+
+  const submit = async (e) => {
     e.preventDefault();
+    if (saving) return;
     if (!String(form.storeName || '').trim()) return setError('Store name is required.');
     if (Number(form.deliveryFee) < 0 || Number(form.freeDeliveryOver) < 0) return setError('Delivery amounts cannot be negative.');
     const minPromo = Number(form.minPromoPercent ?? 3);
     if (!(minPromo >= 0 && minPromo <= 100)) return setError('Minimum promoted percent must be between 0 and 100.');
+    const [start, end] = currentSaleTimes;
+    if ((start || end) && (!start || !end || start >= end)) return setError('Flash sale must end after its start.');
     setError('');
-    saveSettings({
+    setSaving(true);
+    try {
+      await saveSettings({
       storeName: String(form.storeName).trim(),
       tagline: String(form.tagline || '').trim(),
       announcement: String(form.announcement || '').trim(),
@@ -1261,7 +1272,15 @@ export function AdminSettingsPage() {
       freeDeliveryOver: Number(form.freeDeliveryOver) || 0,
       minPromoPercent: minPromo,
       payoutSchedule: form.payoutSchedule || 'weekly',
-    });
+      flashSaleStartsAt: start ? start + ':00+05:00' : '',
+      flashSaleEndsAt: end ? end + ':00+05:00' : '',
+      });
+      setSaleTimes(null);
+    } catch (failure) {
+      setError(failure.message || 'Settings could not be saved.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1326,6 +1345,20 @@ export function AdminSettingsPage() {
           </p>
         </section>
 
+        <section className="min-w-0 rounded-xl bg-white p-5 shadow-card lg:col-span-2">
+          <h2 className="font-display text-2xl font-semibold text-emerald">Homepage flash sale</h2>
+          <p className="mt-2 text-sm text-charcoal/75">Pakistan time. Scheduling changes homepage visibility for deal products. Product prices stay as configured on each listing.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {['Starts at', 'Ends at'].map((label, index) => (
+              <label key={label} className="text-sm font-semibold text-emerald">{label}
+                <input type="datetime-local" value={currentSaleTimes[index]} className="input mt-1"
+                  onChange={event => setSaleTimes(currentSaleTimes.map((time, i) => i === index ? event.target.value : time))} />
+              </label>
+            ))}
+          </div>
+          <button type="button" className="btn-ghost mt-3" onClick={() => setSaleTimes(['', ''])}>Clear schedule</button>
+        </section>
+
         <section className="min-w-0 rounded-3xl bg-white p-5 text-left shadow-card sm:p-6 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-2xl font-semibold text-emerald">Platform controls</h2>
@@ -1379,7 +1412,7 @@ export function AdminSettingsPage() {
         </section>
 
         <div className="flex justify-end lg:col-span-2">
-          <button type="submit" className="btn-primary px-8">Save settings</button>
+          <button type="submit" disabled={saving} className="btn-primary px-8">{saving ? "Saving…" : "Save settings"}</button>
         </div>
       </form>
     </div>

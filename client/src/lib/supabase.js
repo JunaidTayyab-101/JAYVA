@@ -19,3 +19,13 @@ export const supabase = url && anonKey
     })
   : null;
 export const isSupabaseConfigured = Boolean(supabase);
+
+// Register before rendering so the recovery event is captured during client startup.
+let activeRecovery = null;
+supabase?.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY') activeRecovery = session;
+  if (event === 'SIGNED_OUT' || event === 'USER_UPDATED' || session?.user.id !== activeRecovery?.user.id) {
+    activeRecovery = null;
+  }
+});
+export const recoverySession = () => activeRecovery;

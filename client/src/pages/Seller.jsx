@@ -13,6 +13,7 @@ import { Logo } from '../components/Layout.jsx';
 import { ProductGrid, SectionHeading, Stars } from '../components/ProductCard.jsx';
 import { formatPKR } from '../lib/api.js';
 import { statusBadge } from './Admin.jsx';
+import { stockLevel } from '../lib/cart.js';
 import { rankCompare, promoOf } from '../lib/promo.js';
 import { CANCEL_REASONS, STATUS_LABEL, formatDate } from '../lib/orders.js';
 
@@ -268,41 +269,21 @@ export function SellLandingPage() {
 
 function SellerAuthShell({ eyebrow, title, subtitle, children, footer }) {
   return (
-    <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
-      <div className="relative hidden overflow-hidden bg-emerald p-12 text-ivory lg:flex lg:flex-col lg:justify-between">
-        <span aria-hidden="true" className="absolute -right-24 -top-24 h-96 w-96 rounded-full border-[40px] border-brass/15" />
-        <span aria-hidden="true" className="absolute -bottom-32 -left-16 h-80 w-80 rounded-full bg-emerald-soft/60" />
-        <div className="relative text-left"><Logo light big /></div>
-        <div className="relative max-w-md text-left">
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-brass">{eyebrow}</p>
-          <h1 className="mt-3 font-display text-4xl font-semibold leading-tight sm:text-5xl">Your shop, beautifully run.</h1>
-          <p className="mt-4 text-ivory/70">Products, orders, earnings and payouts — one premium seller workspace in your JAYVA colours.</p>
-          <div className="mt-8 flex flex-wrap gap-2">
-            {['Free to open', 'Premium seller dashboard', 'Cash on delivery', 'Strict seller privacy'].map((t) => (
-              <span key={t} className="rounded-full border border-ivory/25 px-3 py-1.5 text-xs font-semibold text-ivory/85">{t}</span>
-            ))}
-          </div>
-        </div>
-        <p className="relative text-xs text-ivory/50">Shop Smart. Live Better.</p>
+    <main className="mx-auto max-w-[30rem] px-4 py-6 text-left sm:py-10">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <Logo />
+        <Link to="/join" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg text-sm font-semibold text-emerald hover:underline">
+          <ArrowLeft className="h-4 w-4" /> Account options
+        </Link>
       </div>
-      <div className="flex items-center justify-center bg-ivory px-4 py-12">
-        <div className="w-full max-w-lg">
-          <div className="mb-8 text-left lg:hidden"><Logo big /></div>
-          <div className="rounded-[2rem] bg-white p-7 shadow-card sm:p-9">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-sage text-emerald"><Store className="h-6 w-6" /></span>
-            <h2 className="mt-5 text-left font-display text-3xl font-semibold text-emerald">{title}</h2>
-            <p className="mt-1.5 text-left text-sm text-charcoal/60">{subtitle}</p>
-            {children}
-          </div>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm">
-            <Link to="/sell" className="inline-flex items-center gap-2 font-semibold text-emerald hover:text-brass">
-              <ArrowLeft className="h-4 w-4" /> Sell on JAYVA
-            </Link>
-            <span className="text-charcoal/60">{footer}</span>
-          </div>
-        </div>
+      <div className="rounded-2xl border border-emerald/15 bg-white p-5 shadow-card sm:p-6">
+        <p className="mb-1 text-sm font-semibold text-bronze">{eyebrow}</p>
+        <h1 className="font-display text-3xl font-semibold leading-tight text-emerald">{title}</h1>
+        <p className="mt-2 text-sm leading-relaxed text-charcoal/75">{subtitle}</p>
+        {children}
+        <div className="mt-5 border-t border-emerald/10 pt-4 text-sm text-charcoal/75">{footer}</div>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -421,6 +402,7 @@ function SellerLoginInner() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   if (session) return <Navigate to="/seller" replace />;
 
@@ -440,7 +422,7 @@ function SellerLoginInner() {
     >
       <form
         className="mt-7 space-y-4 text-left"
-        onSubmit={(e) => { e.preventDefault(); submit(() => login(email, password)); }}
+        onSubmit={(e) => { e.preventDefault(); submit(() => login(email.trim(), password)); }}
       >
         <div>
           <label className="label" htmlFor="seller-email">Seller email</label>
@@ -448,9 +430,12 @@ function SellerLoginInner() {
         </div>
         <div>
           <label className="label" htmlFor="seller-password">Password</label>
-          <input id="seller-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="Your seller password" autoComplete="current-password" />
+          <div className="relative"><input id="seller-password" type={showPassword ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} className="input !pr-16" autoComplete="current-password" />
+            <button type="button" aria-controls="seller-password" className="absolute inset-y-0 right-0 rounded-r-xl px-3 text-sm font-semibold text-emerald" onClick={() => setShowPassword((value) => !value)}>{showPassword ? 'Hide' : 'Show'}</button>
+          </div>
+          <Link to="/forgot-password?role=seller" className="mt-2 inline-block text-sm font-semibold text-emerald hover:underline">Forgot password?</Link>
         </div>
-        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-terracotta" role="alert">{error}</p>}
+        {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-rust" role="alert">{error}</p>}
         <button disabled={busy} className="btn-primary w-full !py-3.5">{busy ? 'Signing in…' : 'Sign in to Seller Centre'}</button>
       </form>
       {isDemoMode && (
@@ -806,6 +791,13 @@ export function SellerProductsPage() {
   const location = useLocation();
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('all');
+  const [stock, setStock] = useState('all');
+  const [saving, setSaving] = useState(false);
+  const stockCounts = myProducts.reduce((counts, product) => {
+    const level = stockLevel(product);
+    counts[level]++;
+    return counts;
+  }, { in: 0, low: 0, out: 0, unlimited: 0 });
   const canList = shop.status === 'approved';
   const wantsNew = Boolean(new URLSearchParams(location.search).get('new'));
   const [approvalNotice, setApprovalNotice] = useState(() => wantsNew && !canList);
@@ -816,6 +808,7 @@ export function SellerProductsPage() {
   const [error, setError] = useState('');
 
   const list = myProducts.filter((p) => {
+    if (stock !== 'all' && stockLevel(p) !== stock) return false;
     if (category !== 'all' && p.category !== category) return false;
     if (q && !`${p.name} ${p.brand}`.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
@@ -843,7 +836,7 @@ export function SellerProductsPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) return setError('Please choose an image file for the product picture.');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return setError('Choose a JPG, PNG or WebP product picture.');
     if (file.size > 10 * 1024 * 1024) return setError('That picture is too large. Please choose a picture under 10 MB.');
     const reader = new FileReader();
     reader.onerror = () => setError('That picture could not be read. Please try another one.');
@@ -851,12 +844,21 @@ export function SellerProductsPage() {
       const img = new Image();
       img.onerror = () => setError('That picture could not be read. Please try another one.');
       img.onload = () => {
-        const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        setForm((f) => ({ ...f, image: canvas.toDataURL('image/jpeg', 0.85) }));
+        let encoded = '';
+        for (const maxWidth of [960, 760, 600, 440]) {
+          const scale = Math.min(1, maxWidth / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const context = canvas.getContext('2d');
+          context.fillStyle = '#FAF6EF';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(img, 0, 0, canvas.width, canvas.height);
+          encoded = canvas.toDataURL('image/jpeg', 0.76);
+          if (encoded.length <= 70_000) break;
+        }
+        if (encoded.length > 70_000) return setError('This picture could not be compressed enough. Choose a smaller image or paste an image URL.');
+        setForm((f) => ({ ...f, image: encoded }));
         setError('');
       };
       img.src = String(reader.result || '');
@@ -864,8 +866,9 @@ export function SellerProductsPage() {
     reader.readAsDataURL(file);
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (saving) return;
     if (String(form.name || '').trim().length < 3) return setError('Product name must be at least 3 characters.');
     if (!form.brand.trim()) return setError('Please enter the brand.');
     if (form.category === 'other' && String(form.customCategory || '').trim().length < 2) return setError('Please write your category name.');
@@ -878,8 +881,10 @@ export function SellerProductsPage() {
       return setError(`Percent must be at least ${minPromoPercent}%.`);
     }
     if (editing === 'new' && !form.rulesAgreed) return setError('Please read and agree to the listing rules, then publish.');
+    setError("");
+    setSaving(true);
     try {
-    saveProduct({
+    await saveProduct({
       name: String(form.name || '').trim(), brand: form.brand.trim(), category: form.category,
       customCategory: form.category === 'other' ? String(form.customCategory || '').trim() : '',
       price: Math.round(Number(form.price)),
@@ -890,9 +895,11 @@ export function SellerProductsPage() {
       featured: editing !== 'new' ? Boolean(editing.featured) : false,
       trending: editing !== 'new' ? Boolean(editing.trending) : false,
       deal: editing !== 'new' ? Boolean(editing.deal) : false,
+      rulesAgreed: form.rulesAgreed,
     }, editing === 'new' ? null : editing.slug);
-    } catch (err) { return setError(err.message); }
-    setEditing(null);
+      setEditing(null);
+    } catch (err) { setError(err.message); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -908,8 +915,19 @@ export function SellerProductsPage() {
           {shop.status === 'pending' ? SHOP_APPROVAL_MESSAGE : 'Your shop is suspended by JAYVA Admin, so new listings are blocked.'}
         </p>
       )}
+      <div className="flex flex-wrap gap-2" aria-label="Inventory status">
+        {[
+          ['all', 'All stock', myProducts.length],
+          ['low', 'Low stock (1–5)', stockCounts.low],
+          ['out', 'Out of stock', stockCounts.out],
+        ].map(([value, label, count]) => (
+          <button key={value} type="button" aria-pressed={stock === value}
+            className={stock === value ? 'btn-primary !rounded-lg' : 'btn-ghost !rounded-lg'}
+            onClick={() => setStock(value)}>{label} <span className="tabular-nums">({count})</span></button>
+        ))}
+      </div>
       <div className="flex flex-wrap gap-3">
-        <div className="relative min-w-56 flex-1 sm:max-w-sm">
+        <div className="relative min-w-0 flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your products…" className="input !pl-11" aria-label="Search your products" />
         </div>
@@ -954,7 +972,7 @@ export function SellerProductsPage() {
                     <span className="flex justify-end gap-2">
                       <button onClick={() => openEdit(p)} className="btn-ghost !px-4 !py-2"><Pencil className="h-4 w-4" /> Edit</button>
                       <button
-                        onClick={() => { if (window.confirm(`Remove "${p.name}" from your shop?`)) deleteProduct(p.slug); }}
+                        onClick={() => { if (window.confirm('Remove this product from your shop?')) deleteProduct(p.slug).catch(error => showToast(error.message)); }}
                         className="inline-flex items-center gap-1.5 rounded-full border border-terracotta/30 bg-white px-4 py-2 text-sm font-semibold text-terracotta transition hover:bg-terracotta/10"
                       >
                         <Trash2 className="h-4 w-4" /> Delete
@@ -1092,7 +1110,7 @@ export function SellerProductsPage() {
             {error && <p className="rounded-xl bg-terracotta/10 px-4 py-3 text-sm font-medium text-terracotta" role="alert">{error}</p>}
             <div className="flex justify-end gap-3">
               <button type="button" onClick={() => setEditing(null)} className="btn-ghost">Cancel</button>
-              <button type="submit" className="btn-primary">{editing === 'new' ? 'Publish listing' : 'Save changes'}</button>
+              <button type="submit" disabled={saving} className="btn-primary">{editing === 'new' ? 'Publish listing' : 'Save changes'}</button>
             </div>
           </form>
         </Modal>
