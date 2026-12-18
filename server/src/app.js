@@ -1695,13 +1695,16 @@ app.post('/api/seller/register', wrap(async (req, res) => {
   if (description.length < 20) return res.status(400).json({ error: 'Tell buyers about your shop in at least 20 characters.' });
 
   if (isConfigured) {
-    // Real mode: only a separate seller-role account may create a shop.
-    // A buyer account can never become a seller account.
+    // The authenticated buyer or seller owns the pending shop. Admin review
+    // is required before it can publish products or become visible to buyers.
     const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return res.status(401).json({ error: 'Please sign in first, then open your shop.' });
     const sb = clientFor(req);
     const { data: auth, error: authError } = await sb.auth.getUser(token);
     if (authError || !auth.user) return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    if (String(auth.user.email || '').toLowerCase() !== email) {
+      return res.status(403).json({ error: 'Use the email address of the JAYVA account you signed in with.' });
+    }
     const { data: profile } = await sb.from('profiles').select('*').eq('id', auth.user.id).maybeSingle();
     if (profile?.role === 'admin') {
       return res.status(403).json({ error: 'Admin accounts use the Admin Panel, not the Seller Centre.' });
@@ -1727,8 +1730,10 @@ app.post('/api/seller/register', wrap(async (req, res) => {
       delivery_policy: 'Dispatch in 1-2 days; delivery in 2-5 working days across Pakistan.',
       returns_policy: '7-day easy returns on unused items.',
     }).select('*').single();
+    if (error?.code === '23505') return res.status(409).json({ error: 'A shop with this name or owner already exists. Check Seller Centre or choose a different name.' });
+    if (error?.code === '42501') return res.status(403).json({ error: 'Your account cannot open this shop right now. Sign in with your buyer or seller account, or contact JAYVA support.' });
     if (error) return res.status(400).json({ error: error.message });
-    // Mark the linked seller side (ignored until schema adds the flag).
+    // Mark the linked seller side after the shop is created.
     await sb.from('profiles').update({ is_seller: true }).eq('id', auth.user.id);
     const isBuyer = profile?.role === 'customer' || profile?.is_buyer;
     return res.status(201).json({

@@ -26,7 +26,7 @@ const NAV = [
   { to: '/seller/settings', label: 'Shop Settings', icon: SettingsIcon },
 ];
 
-export const SHOP_APPROVAL_MESSAGE = 'Your shop is waiting for Admin approval. You can add listings after approval.';
+export const SHOP_APPROVAL_MESSAGE = 'Your shop has been created. JAYVA Admin approval is pending. You can add listings once your shop is approved.';
 
 function PageHead({ title, sub, action }) {
   return (
@@ -327,7 +327,7 @@ function SellerRegisterInner() {
     <SellerAuthShell
       eyebrow="Open your shop"
       title="Create your seller shop"
-      subtitle="Two minutes to your own shop on JAYVA. This creates a separate seller account — different from a buyer account."
+      subtitle="Create your shop using your JAYVA account. After it is created, JAYVA Admin reviews it before buyers can see it."
       footer={<>Already selling? <Link to="/seller/login" className="font-semibold text-emerald hover:underline">Seller sign in</Link><span className="mt-2 block">Shopping instead? <Link to="/register" className="font-semibold text-emerald hover:underline">Create a buyer account</Link> · <Link to="/join" className="font-semibold text-emerald hover:underline">Choose account type</Link></span></>}
     >
       <form onSubmit={submit} className="mt-7 space-y-4 text-left" noValidate>
@@ -583,15 +583,18 @@ function SellerShell() {
             <span className={`ml-auto shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider ${source === 'api' ? 'bg-sage text-emerald' : 'bg-brass/20 text-emerald'}`}>
               {source === 'api' ? 'Live API' : 'Demo data'}
             </span>
-            <Link to={`/shop/${shop.slug}`} className="btn-ghost hidden !px-4 !py-2 sm:inline-flex"><Eye className="h-4 w-4" /> View shop</Link>
+            {shop.status === 'approved' && <Link to={`/shop/${shop.slug}`} className="btn-ghost hidden !px-4 !py-2 sm:inline-flex"><Eye className="h-4 w-4" /> View shop</Link>}
           </div>
         </header>
         <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           {shop.status === 'pending' && (
-            <p className="mb-6 flex items-start gap-3 rounded-3xl bg-brass/15 px-6 py-4 text-left text-sm font-medium text-emerald" role="status">
-              <Timer className="mt-0.5 h-5 w-5 shrink-0 text-brass" />
-              {SHOP_APPROVAL_MESSAGE}
-            </p>
+            <section className="mb-5 flex items-start gap-3 rounded-xl border border-emerald/15 bg-sage px-4 py-4 text-left text-emerald" role="status">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+              <div>
+                <h2 className="font-display text-lg font-semibold">Shop created · Approval pending</h2>
+                <p className="mt-1 text-sm">{shop.name} is registered. JAYVA Admin needs to approve it before you can add listings and buyers can see your shop.</p>
+              </div>
+            </section>
           )}
           {shop.status === 'suspended' && (
             <p className="mb-6 flex items-start gap-3 rounded-3xl bg-terracotta/10 px-6 py-4 text-left text-sm font-medium text-terracotta" role="alert">
